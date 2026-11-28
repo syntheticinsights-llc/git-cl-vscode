@@ -1,15 +1,16 @@
 import * as fs from 'fs';
 import { ChangelistStore } from '../core/changelistStore';
 import { assertNotHidden } from '../core/hiddenChangelists';
-import { readReviewTemplateFile, renderReviewPrompt } from '../core/reviewPrompt';
+import { readReviewTemplateFile, renderReviewPrompt, workspaceReviewTemplateFile } from '../core/reviewPrompt';
 import { StashStore } from '../core/stashStore';
 import { CliCommand, OptionValues, printError, Repository } from './command';
 
 export const reviewPromptCommand: CliCommand = {
 	name: 'review-prompt',
 	usage: 'git-cl review-prompt [-h] CHANGELIST',
-	help: `Print the rendered review prompt for a changelist, using
-.vscode/git-cl-review-prompt.md when present or the built-in template otherwise.
+	help: `Print the rendered review prompt for a changelist, using the template
+set by git-cl.review.templateFile in .vscode/settings.json (default
+.vscode/git-cl-review-prompt.md) when present, or the built-in template otherwise.
 
 positional arguments:
   CHANGELIST  Changelist to generate a review prompt for
@@ -34,7 +35,7 @@ export function buildReviewPromptForChangelist({ gitRoot, gitCommonDir }: Reposi
 		return undefined;
 	}
 
-	const template = readReviewTemplateFile(gitRoot);
+	const template = readReviewTemplateFile(gitRoot, workspaceReviewTemplateFile(gitRoot));
 	return renderReviewPrompt(template, { changelist: name, files: changelists[name] });
 }
 

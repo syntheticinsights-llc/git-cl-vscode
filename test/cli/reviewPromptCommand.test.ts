@@ -39,6 +39,21 @@ describe('buildReviewPromptForChangelist', () => {
 		expect(buildReviewPromptForChangelist(repo, 'demo')).toBe('Review demo\n  - a.ts\n  - b.ts');
 	});
 
+	it('follows the template file set in the workspace settings', () => {
+		const repo = makeRepo();
+		fs.writeFileSync(path.join(repo.gitCommonDir, 'cl.json'), JSON.stringify({ demo: ['a.ts'] }), 'utf-8');
+		fs.mkdirSync(path.join(repo.gitRoot, '.vscode'), { recursive: true });
+		fs.writeFileSync(
+			path.join(repo.gitRoot, '.vscode', 'settings.json'),
+			'{\n  // comments and trailing commas are allowed\n  "git-cl.review.templateFile": "docs/review.md",\n}',
+			'utf-8'
+		);
+		fs.mkdirSync(path.join(repo.gitRoot, 'docs'), { recursive: true });
+		fs.writeFileSync(path.join(repo.gitRoot, 'docs', 'review.md'), 'Custom {{changelist}}', 'utf-8');
+
+		expect(buildReviewPromptForChangelist(repo, 'demo')).toBe('Custom demo');
+	});
+
 	it('falls back to the built-in template and returns undefined for unknown changelists', () => {
 		const repo = makeRepo();
 		fs.writeFileSync(path.join(repo.gitCommonDir, 'cl.json'), JSON.stringify({ known: ['x.ts'] }), 'utf-8');

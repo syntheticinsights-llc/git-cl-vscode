@@ -2,7 +2,7 @@
   "name": "git-cl-vscode",
   "displayName": "git-cl — Changelist Manager",
   "description": "Manage git changelists directly in VS Code. Organizes working changes into logical groups for focused commits.",
-  "version": "0.1.38",
+  "version": "0.1.40",
   "packageManager": "pnpm@12.9.1",
   "publisher": "waylit",
   "license": "MIT",
@@ -385,15 +385,15 @@
         "git-cl.review.templateFile": {
           "type": "string",
           "default": ".vscode/git-cl-review-prompt.md",
-          "markdownDescription": "Review prompt template, relative to the repository root. Supports `{{changelist}}` and `{{files}}` placeholders. Falls back to a built-in template when the file does not exist; run **git-cl: Edit Review Prompt Template** to create it."
+          "markdownDescription": "Review prompt template, relative to the repository root. Supports `{{changelist}}` and `{{files}}` placeholders. The `git cl review-prompt` CLI reads this setting from the repository's `.vscode/settings.json`. Falls back to a built-in template when the file does not exist; run **git-cl: Edit Review Prompt Template** to create it."
         }
       }
     }
   },
   "scripts": {
     "build": "npm run build:extension && npm run build:cli",
-    "build:extension": "esbuild ./src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --target=es2020 --sourcemap",
-    "build:cli": "esbuild ./src/cli/main.ts --bundle --outfile=dist/cli.js --format=cjs --platform=node --target=es2020 --banner:js=\"#!/usr/bin/env node\" && chmod +x dist/cli.js",
+    "build:extension": "esbuild ./src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --main-fields=module,main --target=es2020 --sourcemap",
+    "build:cli": "esbuild ./src/cli/main.ts --bundle --outfile=dist/cli.js --format=cjs --platform=node --main-fields=module,main --target=es2020 --banner:js=\"#!/usr/bin/env node\" && chmod +x dist/cli.js",
     "watch": "npm run build:extension -- --watch",
     "package": "npm run build:extension -- --minify && npm run build:cli && vsce package $(semver -i prerelease $(node -p \"require('./package.json').version\"))",
     "install-local": "bash scripts/install-local.sh",
@@ -411,5 +411,8 @@
     "semver": "^7.7.4",
     "typescript": "^7.0.0",
     "vitest": "^5.0.0"
+  },
+  "dependencies": {
+    "jsonc-parser": "^3.3.1"
   }
 }
