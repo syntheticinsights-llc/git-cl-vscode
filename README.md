@@ -4,7 +4,7 @@ Manage [git-cl](https://github.com/BHFock/git-cl) changelists directly in VS Cod
 
 ## Features
 
-- **Dual-pane Changelists view** — Dedicated view container with a flat **Changelists** list paired with a **Files** tree for the selected group. Lives in the bottom Panel by default (side-by-side: changelists on the left, files on the right), and can be dragged into the Primary or Secondary Side Bar where VS Code automatically stacks them top-to-bottom.
+- **Dual-pane Changelists view** — Dedicated view container with a **Changelists** list paired with a **Files** tree for the selected group; changelists that share a name prefix can fold into collapsible groups. Lives in the bottom Panel by default (side-by-side: changelists on the left, files on the right), and can be dragged into the Primary or Secondary Side Bar where VS Code automatically stacks them top-to-bottom.
 - **Drag and drop across views** — Drag files or folders from the **Files** view onto any changelist (or **Unassigned**) in the **Changelists** view to reassign them.
 - **Add files from anywhere** — Right-click files in the built-in Git Changes section or in **Unassigned** to assign them to a changelist.
 - **Stage, commit, diff, revert per changelist** — Inline buttons on each changelist row let you copy, stage, unstage, commit, hide/show, or disband with one click.
@@ -22,7 +22,7 @@ Manage [git-cl](https://github.com/BHFock/git-cl) changelists directly in VS Cod
 ```sh
 pnpm install
 pnpm run package
-code --install-extension git-cl-vscode-0.1.34.vsix
+code --install-extension "$(ls -t git-cl-vscode-*.vsix | head -n 1)"
 ```
 
 ### Development
@@ -67,6 +67,12 @@ Additional operations are available via right-click on the changelist row or the
 ### Hidden changelists
 
 A hidden changelist stays in the list with a closed eye; its changes are kept in a git stash until you show them again. Disbanding a hidden changelist shows its changes again first.
+
+### Grouping and icons
+
+Changelists that share at least two leading dash-separated name segments fold under one collapsible header — for example `filter-title-flight-1-label-api` and `filter-title-flight-2-hero` under `filter-title-flight`. Groups are listed above ungrouped changelists; the header sums their file and line counts, and each folded row shows only the part after the shared prefix. A name that shares no such prefix stays flat, and hidden changelists are never folded. Grouping is display-only: it never changes which changelist owns a file. Set `git-cl.groupChangelists` to `false` for a flat list.
+
+Rows are color-coded by role words in the name, matched as whole dash-separated segments: `handoff` (book), `l10n`/`i18n`/`intl`/`locale` (globe), `fix`/`bugfix`/`hotfix` (bug), `refactor` (wrench), `test`/`spec` (beaker), and `docs`/`readme` (document). Other changelists and group headers are tinted as well; **Unassigned** stays neutral.
 
 ## Commands
 
