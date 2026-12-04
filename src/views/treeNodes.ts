@@ -12,11 +12,28 @@ export type GroupRef =
 	| { type: 'unassigned' }
 	| { type: 'stash'; name: string };
 
-/** Root-level entries rendered in the Changelists view. */
-export type ChangelistGroupNode =
-	| { type: 'changelist'; name: string }
+/** A visible changelist row; `prefix` is set when the row sits inside a prefix group. */
+export interface ChangelistRowNode {
+	type: 'changelist';
+	name: string;
+	prefix?: string;
+}
+
+/** A changelist row, a hidden changelist row, or the Unassigned row. */
+export type ChangelistEntryNode =
+	| ChangelistRowNode
 	| { type: 'stashedChangelist'; name: string; metadata: StashMetadata }
 	| { type: 'unassignedSection' };
+
+/** Collapsible header folding changelists that share a name prefix. */
+export interface ChangelistPrefixGroupNode {
+	type: 'prefixGroup';
+	prefix: string;
+	members: readonly ChangelistEntryNode[];
+}
+
+/** Root-level entries rendered in the Changelists view. */
+export type ChangelistGroupNode = ChangelistEntryNode | ChangelistPrefixGroupNode;
 
 /** File and folder entries rendered in the Files view for the selected group. */
 export type ChangelistFileNode =
@@ -27,7 +44,16 @@ export type ChangelistFileNode =
 
 export type TreeNode = ChangelistGroupNode | ChangelistFileNode;
 
-export function groupRefOf(node: ChangelistGroupNode): GroupRef {
+export function isEntryNode(node: ChangelistGroupNode): node is ChangelistEntryNode {
+	return node.type !== 'prefixGroup';
+}
+
+/** Entries a node stands for: itself, or the members of a prefix group. */
+export function entriesOf(node: ChangelistGroupNode): readonly ChangelistEntryNode[] {
+	return node.type === 'prefixGroup' ? node.members : [node];
+}
+
+export function groupRefOf(node: ChangelistEntryNode): GroupRef {
 	switch (node.type) {
 		case 'changelist': return { type: 'changelist', name: node.name };
 		case 'stashedChangelist': return { type: 'stash', name: node.name };
@@ -114,4 +140,21 @@ export function formatGroupDescription(fileCount: number, stats?: LineStats, suf
 	const countText = `${fileCount} ${fileCount === 1 ? 'file' : 'files'}`;
 	const parts = [countText, formatLineStats(stats), suffix].filter((p): p is string => Boolean(p));
 	return parts.join(' · ');
+}
+
+export function formatPrefixGroupDescription(
+	changelistCount: number,
+	fileCount: number,
+	stats?: LineStats
+): string {
+	const countText = `${changelistCount} ${changelistCount === 1 ? 'changelist' : 'changelists'}`;
+	return [countText, formatGroupDescription(fileCount, stats)].join(' · ');
+}
+
+/** Drops the shared prefix from a grouped row's label; an empty remainder keeps the full name. */
+export function prefixGroupChildLabel(prefix: string, name: string): string {
+	if (!name.startsWith(`${prefix}-`)) {
+		return name;
+	}
+	return name.slice(prefix.length + 1) || name;
 }

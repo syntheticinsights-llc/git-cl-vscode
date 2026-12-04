@@ -11,6 +11,8 @@ Manage [git-cl](https://github.com/BHFock/git-cl) changelists directly in VS Cod
 - **Hide & show changelists** — Temporarily take a changelist's changes off disk (a git stash, or all of them at once) and bring them back later.
 - **Branch from changelist** — Create a new branch containing only the files in a specific changelist.
 - **Auto-refresh** — Updates automatically when `cl.json` changes on disk (e.g. from the CLI tool) or when git status changes.
+- **Prefix grouping** — Changelists that share a leading name prefix (the numbered steps of one task, or its handoff documents) fold under a collapsible header, so a long list reads as a few families. Turn it off with `git-cl.groupChangelists`.
+- **Color-coded icons** — A changelist named after `handoff`, `l10n`, `fix`, `refactor`, `test`, or `docs` gets a matching role icon and color; plain changelists and group headers are tinted as well.
 - **Fully interoperable** — Reads and writes the same `.git/cl.json` and `.git/cl-stashes.json` files as the CLI, so you can use both tools side by side.
 
 ## Installation

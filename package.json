@@ -2,7 +2,7 @@
   "name": "git-cl-vscode",
   "displayName": "git-cl — Changelist Manager",
   "description": "Manage git changelists directly in VS Code. Organizes working changes into logical groups for focused commits.",
-  "version": "0.1.40",
+  "version": "0.1.45",
   "packageManager": "pnpm@12.9.1",
   "publisher": "waylit",
   "license": "MIT",
@@ -381,6 +381,11 @@
           ],
           "default": "tree",
           "description": "Controls whether changelist files are shown as a tree or a list. Folders are compacted according to `#scm.compactFolders#`."
+        },
+        "git-cl.groupChangelists": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Fold changelists that share a leading name prefix of at least two dash-separated segments (such as `filter-title-flight-1-…` and `filter-title-flight-2-…`, or a task's `-handoff` document) under a collapsible group header."
         },
         "git-cl.review.templateFile": {
           "type": "string",

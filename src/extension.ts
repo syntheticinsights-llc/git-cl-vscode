@@ -11,7 +11,7 @@ import { detectRepos, RepoRef } from './host/workspaceRepos';
 import { ChangelistFilesProvider } from './views/changelistFilesProvider';
 import { ChangelistListProvider } from './views/changelistListProvider';
 import { ChangelistWorkspace } from './views/changelistWorkspace';
-import { groupRefOf, sameGroupRef } from './views/treeNodes';
+import { groupRefOf, isEntryNode, sameGroupRef } from './views/treeNodes';
 import { TreeRepoSwitcher } from './views/treeRepoSwitcher';
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
@@ -37,6 +37,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 		treeDataProvider: listProvider,
 		dragAndDropController: listProvider,
 		canSelectMany: false,
+		showCollapseAll: true,
 	});
 	const filesTreeView = vscode.window.createTreeView('git-cl.changelistFiles', {
 		treeDataProvider: filesProvider,
@@ -54,7 +55,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 			return;
 		}
 		const currentSelected = listTreeView.selection[0];
-		if (currentSelected && sameGroupRef(groupRefOf(currentSelected), groupRefOf(targetNode))) {
+		if (
+			currentSelected &&
+			isEntryNode(currentSelected) &&
+			sameGroupRef(groupRefOf(currentSelected), groupRefOf(targetNode))
+		) {
 			return;
 		}
 		void Promise.resolve(listTreeView.reveal(targetNode, { select: true, focus: false })).catch(() => {
@@ -82,7 +87,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 		repoSwitcher,
 		listTreeView.onDidChangeSelection(event => {
 			const selected = event.selection[0];
-			if (selected) {
+			if (selected && isEntryNode(selected)) {
 				workspace.selectGroup(groupRefOf(selected));
 			}
 		}),

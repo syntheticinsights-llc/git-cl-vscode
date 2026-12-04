@@ -3,6 +3,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { ChangelistStore } from '../core/changelistStore';
 import { ViewMode } from '../core/fileTree';
+import { groupBySharedPrefix } from '../core/prefixGrouping';
 import { getGitStatusSnapshot, getHeadCommit, getWorkingTreeLineStats, GitStatusMap } from '../core/gitUtils';
 import { groupedRenames, visibleFiles } from '../core/renames';
 import { StashMetadata, StashStore } from '../core/stashStore';
@@ -10,7 +11,17 @@ import { unassignedFiles } from '../core/unassigned';
 import { getUntrackedLineStats, LineStats } from '../core/untrackedStats';
 import { HEAD_SCHEME, HeadContentProvider } from '../host/headContentProvider';
 import { WorkingTreeFileState } from '../host/workingTreeDiff';
-import { ChangelistGroupNode, GroupRef, groupRefKey, groupRefOf, sameGroupRef } from './treeNodes';
+import {
+	ChangelistEntryNode,
+	ChangelistGroupNode,
+	ChangelistPrefixGroupNode,
+	ChangelistRowNode,
+	entriesOf,
+	GroupRef,
+	groupRefKey,
+	groupRefOf,
+	sameGroupRef,
+} from './treeNodes';
 
 const VIEW_MODE_CONTEXT_KEY = 'git-cl:viewMode';
 const SELECTED_GROUP_KEY_PREFIX = 'git-cl.selectedGroup:';
@@ -42,6 +53,8 @@ export class ChangelistWorkspace implements vscode.Disposable {
 	private cachedRenames = new Map<string, string>();
 	private cachedUnassigned: string[] = [];
 	private cachedLineStats = new Map<string, LineStats>();
+	/** Built once per refresh so the view keeps stable element identity between renders. */
+	private groupNodes: ChangelistGroupNode[] = [];
 
 	private gitRoot: string;
 	private gitCommonDir: string;
@@ -95,6 +108,7 @@ export class ChangelistWorkspace implements vscode.Disposable {
 		this.cachedRenames = new Map();
 		this.cachedUnassigned = [];
 		this.cachedLineStats = new Map();
+		this.groupNodes = [];
 		this.selectedGroup = this.loadRememberedGroup(this.gitRoot);
 		this.setupRepoWatchers();
 		await this.refresh();
@@ -102,6 +116,11 @@ export class ChangelistWorkspace implements vscode.Disposable {
 
 	getViewMode(): ViewMode {
 		return vscode.workspace.getConfiguration('git-cl').get<ViewMode>('viewMode', 'tree');
+	}
+
+	/** Whether changelists sharing a name prefix fold under a group header. */
+	isPrefixGroupingEnabled(): boolean {
+		return vscode.workspace.getConfiguration('git-cl').get<boolean>('groupChangelists', true);
 	}
 
 	getCompactFolders(): boolean {
@@ -126,28 +145,23 @@ export class ChangelistWorkspace implements vscode.Disposable {
 	}
 
 	getGroupNodes(): ChangelistGroupNode[] {
-		const nodes: ChangelistGroupNode[] = [];
-		for (const name of Object.keys(this.cachedChangelists)) {
-			nodes.push({ type: 'changelist', name });
-		}
-		for (const [name, metadata] of Object.entries(this.cachedStashData)) {
-			nodes.push({ type: 'stashedChangelist', name, metadata });
-		}
-		if (this.cachedUnassigned.length > 0) {
-			nodes.push({ type: 'unassignedSection' });
-		}
-		return nodes;
+		return this.groupNodes;
+	}
+
+	/** Every selectable row, with prefix groups flattened away. */
+	getEntries(): ChangelistEntryNode[] {
+		return this.groupNodes.flatMap(entriesOf);
 	}
 
 	getSelectedGroup(): GroupRef | undefined {
 		return this.selectedGroup;
 	}
 
-	getSelectedGroupNode(): ChangelistGroupNode | undefined {
+	getSelectedGroupNode(): ChangelistEntryNode | undefined {
 		if (!this.selectedGroup) {
 			return undefined;
 		}
-		return this.getGroupNodes().find(node => sameGroupRef(groupRefOf(node), this.selectedGroup));
+		return this.getEntries().find(node => sameGroupRef(groupRefOf(node), this.selectedGroup));
 	}
 
 	selectGroup(group: GroupRef | undefined): void {
@@ -308,6 +322,7 @@ export class ChangelistWorkspace implements vscode.Disposable {
 		this.cachedRenames = renames;
 		this.cachedUnassigned = unassigned;
 		this.cachedLineStats = new Map([...trackedStats, ...untrackedStats]);
+		this.groupNodes = this.buildGroupNodes();
 
 		if (this.lastHeadCommit !== undefined && headCommit !== this.lastHeadCommit) {
 			this.headContentProvider.reloadOpenDocuments();
@@ -342,15 +357,55 @@ export class ChangelistWorkspace implements vscode.Disposable {
 		}
 	}
 
+	private buildGroupNodes(): ChangelistGroupNode[] {
+		const changelists = Object.keys(this.cachedChangelists)
+			.map((name): ChangelistRowNode => ({ type: 'changelist', name }));
+		const activeNodes: ChangelistGroupNode[] = this.isPrefixGroupingEnabled()
+			? this.groupActiveChangelists(changelists)
+			: changelists;
+		const stashedNodes: ChangelistEntryNode[] = Object.entries(this.cachedStashData)
+			.map(([name, metadata]) => ({ type: 'stashedChangelist', name, metadata }));
+
+		const nodes: ChangelistGroupNode[] = [...activeNodes, ...stashedNodes];
+		if (this.cachedUnassigned.length > 0) {
+			nodes.push({ type: 'unassignedSection' });
+		}
+		return nodes;
+	}
+
+	/** Groups lead the list so they read as blocks, with the flat rows kept beneath them. */
+	private groupActiveChangelists(changelists: readonly ChangelistRowNode[]): ChangelistGroupNode[] {
+		const groups: ChangelistGroupNode[] = [];
+		const flat: ChangelistGroupNode[] = [];
+		for (const grouping of groupBySharedPrefix(changelists, node => node.name)) {
+			if (grouping.type === 'group') {
+				groups.push(this.asPrefixGroup(grouping.prefix, grouping.items));
+			} else {
+				flat.push(grouping.item);
+			}
+		}
+		return [...groups, ...flat];
+	}
+
+	private asPrefixGroup(prefix: string, members: readonly ChangelistEntryNode[]): ChangelistPrefixGroupNode {
+		return {
+			type: 'prefixGroup',
+			prefix,
+			members: members.map(member =>
+				member.type === 'changelist' ? { ...member, prefix } : member
+			),
+		};
+	}
+
 	private resolveSelection(current: GroupRef | undefined): GroupRef | undefined {
-		const nodes = this.getGroupNodes();
-		if (nodes.length === 0) {
+		const entries = this.getEntries();
+		if (entries.length === 0) {
 			return undefined;
 		}
-		if (current && nodes.some(node => sameGroupRef(groupRefOf(node), current))) {
+		if (current && entries.some(node => sameGroupRef(groupRefOf(node), current))) {
 			return current;
 		}
-		return groupRefOf(nodes[0]);
+		return groupRefOf(entries[0]);
 	}
 
 	private warnMissingFiles(changelists: Record<string, string[]>, gitStatus: GitStatusMap): void {
@@ -381,7 +436,14 @@ export class ChangelistWorkspace implements vscode.Disposable {
 		this.updateViewModeContext();
 		this.disposables.push(
 			vscode.workspace.onDidChangeConfiguration(e => {
-				if (e.affectsConfiguration('git-cl.viewMode') || e.affectsConfiguration('scm.compactFolders')) {
+				if (e.affectsConfiguration('git-cl.groupChangelists')) {
+					this.groupNodes = this.buildGroupNodes();
+				}
+				if (
+					e.affectsConfiguration('git-cl.viewMode') ||
+					e.affectsConfiguration('git-cl.groupChangelists') ||
+					e.affectsConfiguration('scm.compactFolders')
+				) {
 					this.updateViewModeContext();
 					this._onDidChangeData.fire();
 				}

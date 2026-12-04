@@ -1,18 +1,31 @@
 import * as vscode from 'vscode';
+import {
+	ChangelistIcon,
+	changelistIcon,
+	PREFIX_GROUP_ICON,
+	STASHED_CHANGELIST_ICON,
+} from './changelistIcons';
 import { ChangelistWorkspace } from './changelistWorkspace';
 import {
+	ChangelistEntryNode,
 	ChangelistFileNode,
 	ChangelistGroupNode,
+	ChangelistPrefixGroupNode,
 	FILE_DRAG_MIME,
 	formatGroupDescription,
+	formatPrefixGroupDescription,
 	groupRefKey,
 	groupRefOf,
+	isEntryNode,
 	nodeFilePaths,
+	prefixGroupChildLabel,
+	sameGroupRef,
 } from './treeNodes';
 
 /**
- * Flat list of changelists, hidden changelists, and Unassigned.
- * Selecting a row drives the companion [ChangelistFilesProvider].
+ * Changelists, hidden changelists, and Unassigned. Changelists sharing a name
+ * prefix may fold under a group header. Selecting a row drives the companion
+ * [ChangelistFilesProvider].
  */
 export class ChangelistListProvider
 	implements vscode.TreeDataProvider<ChangelistGroupNode>, vscode.TreeDragAndDropController<ChangelistGroupNode>, vscode.Disposable
@@ -31,7 +44,7 @@ export class ChangelistListProvider
 	/** Keeps the view title badge in step with how many changelists the list holds. */
 	syncViewChrome(treeView: vscode.TreeView<ChangelistGroupNode>): void {
 		const changelists = this.workspace
-			.getGroupNodes()
+			.getEntries()
 			.filter(node => node.type === 'changelist' || node.type === 'stashedChangelist').length;
 		if (changelists === 0) {
 			treeView.badge = undefined;
@@ -43,34 +56,53 @@ export class ChangelistListProvider
 		};
 	}
 
-	getParent(): undefined {
-		return undefined;
+	getParent(element: ChangelistGroupNode): ChangelistGroupNode | undefined {
+		if (!isEntryNode(element)) {
+			return undefined;
+		}
+		const ref = groupRefOf(element);
+		return this.workspace.getGroupNodes().find(
+			node => node.type === 'prefixGroup' &&
+				node.members.some(member => sameGroupRef(groupRefOf(member), ref))
+		);
 	}
 
 	getChildren(element?: ChangelistGroupNode): ChangelistGroupNode[] {
-		return element ? [] : this.workspace.getGroupNodes();
+		if (!element) {
+			return this.workspace.getGroupNodes();
+		}
+		return element.type === 'prefixGroup' ? [...element.members] : [];
 	}
 
 	getTreeItem(element: ChangelistGroupNode): vscode.TreeItem {
 		const repoPrefix = `${this.workspace.getGitRoot()}:`;
+		if (element.type === 'prefixGroup') {
+			return this.prefixGroupItem(repoPrefix, element);
+		}
 		const ref = groupRefOf(element);
 		const fileCount = this.workspace.getVisibleFiles(ref).length;
 		const stats = this.workspace.getGroupLineStats(ref);
 
 		switch (element.type) {
 			case 'changelist': {
-				const item = new vscode.TreeItem(element.name, vscode.TreeItemCollapsibleState.None);
+				const label = element.prefix
+					? prefixGroupChildLabel(element.prefix, element.name)
+					: element.name;
+				const item = new vscode.TreeItem(label, vscode.TreeItemCollapsibleState.None);
 				item.id = `${repoPrefix}${groupRefKey(ref)}`;
 				item.contextValue = 'changelist';
-				item.iconPath = new vscode.ThemeIcon('list-unordered');
+				item.iconPath = themeIcon(changelistIcon(element.name));
 				item.description = formatGroupDescription(fileCount, stats);
+				if (element.prefix) {
+					item.tooltip = element.name;
+				}
 				return item;
 			}
 			case 'stashedChangelist': {
 				const item = new vscode.TreeItem(element.name, vscode.TreeItemCollapsibleState.None);
 				item.id = `${repoPrefix}${groupRefKey(ref)}`;
 				item.contextValue = 'stashedChangelist';
-				item.iconPath = new vscode.ThemeIcon('eye-closed');
+				item.iconPath = themeIcon(STASHED_CHANGELIST_ICON);
 				item.description = formatGroupDescription(element.metadata.files.length, undefined, 'hidden');
 				item.tooltip = `Hidden changelist (stashed from ${element.metadata.source_branch})`;
 				return item;
@@ -84,6 +116,39 @@ export class ChangelistListProvider
 				return item;
 			}
 		}
+	}
+
+	private prefixGroupItem(
+		repoPrefix: string,
+		group: ChangelistPrefixGroupNode
+	): vscode.TreeItem {
+		const { fileCount, stats } = this.summarizeMembers(group.members);
+		const item = new vscode.TreeItem(group.prefix, vscode.TreeItemCollapsibleState.Expanded);
+		item.id = `${repoPrefix}group:${group.prefix}`;
+		item.contextValue = 'changelistPrefixGroup';
+		item.iconPath = themeIcon(PREFIX_GROUP_ICON);
+		item.description = formatPrefixGroupDescription(group.members.length, fileCount, stats);
+		item.tooltip = `${group.members.length} changelists share the prefix "${group.prefix}"`;
+		return item;
+	}
+
+	private summarizeMembers(
+		members: readonly ChangelistEntryNode[]
+	): { fileCount: number; stats?: { additions: number; deletions: number } } {
+		let fileCount = 0;
+		let additions = 0;
+		let deletions = 0;
+		for (const member of members) {
+			const ref = groupRefOf(member);
+			fileCount += this.workspace.getVisibleFiles(ref).length;
+			const stats = this.workspace.getGroupLineStats(ref);
+			additions += stats?.additions ?? 0;
+			deletions += stats?.deletions ?? 0;
+		}
+		return {
+			fileCount,
+			stats: additions > 0 || deletions > 0 ? { additions, deletions } : undefined,
+		};
 	}
 
 	handleDrag(): void {
@@ -122,4 +187,11 @@ export class ChangelistListProvider
 		this.subscription.dispose();
 		this._onDidChangeTreeData.dispose();
 	}
+}
+
+function themeIcon(icon: ChangelistIcon): vscode.ThemeIcon {
+	return new vscode.ThemeIcon(
+		icon.codicon,
+		icon.color ? new vscode.ThemeColor(icon.color) : undefined
+	);
 }
