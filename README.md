@@ -11,7 +11,7 @@ Manage [git-cl](https://github.com/BHFock/git-cl) changelists directly in VS Cod
 - **Hide & show changelists** — Temporarily take a changelist's changes off disk (a git stash, or all of them at once) and bring them back later.
 - **Branch from changelist** — Create a new branch containing only the files in a specific changelist.
 - **Auto-refresh** — Updates automatically when `cl.json` changes on disk (e.g. from the CLI tool) or when git status changes.
-- **Prefix grouping** — Changelists that share a leading name prefix (the numbered steps of one task, or its handoff documents) fold under a collapsible header, so a long list reads as a few families. Turn it off with `git-cl.groupChangelists`.
+- **Prefix grouping** — Changelists that share a leading name prefix (the numbered steps of one task, or its handoff documents) fold under a collapsible header, nesting one level where the prefix branches again, so a long list reads as a few families. Turn it off with `git-cl.groupChangelists`.
 - **Color-coded icons** — A changelist named after `handoff`, `l10n`, `fix`, `refactor`, `test`, or `docs` gets a matching role icon and color; plain changelists and group headers are tinted as well.
 - **Fully interoperable** — Reads and writes the same `.git/cl.json` and `.git/cl-stashes.json` files as the CLI, so you can use both tools side by side.
 
@@ -70,7 +70,7 @@ A hidden changelist stays in the list with a closed eye; its changes are kept in
 
 ### Grouping and icons
 
-Changelists that share at least two leading dash-separated name segments fold under one collapsible header — for example `filter-title-flight-1-label-api` and `filter-title-flight-2-hero` under `filter-title-flight`. Groups are listed above ungrouped changelists; the header sums their file and line counts, and each folded row shows only the part after the shared prefix. A name that shares no such prefix stays flat, and hidden changelists are never folded. Grouping is display-only: it never changes which changelist owns a file. Set `git-cl.groupChangelists` to `false` for a flat list.
+Changelists that share at least two leading dash-separated name segments fold under one collapsible header — for example `filter-title-flight-1-label-api` and `filter-title-flight-2-hero` under `filter-title-flight`. A header only stands where the shared prefix branches, and it may nest one level: `task-history-1-timeline`, `task-history-1-status` and `task-history-2-x` fold into `task-history`, with `task-history-1` folding its own two rows inside; rows that would need a third header stay flat. Groups are listed above ungrouped changelists; each header sums the files and line counts beneath it, and folded rows show only the part after their nearest header's prefix. A name that shares no such prefix stays flat, and hidden changelists are never folded. Grouping is display-only: it never changes which changelist owns a file. Set `git-cl.groupChangelists` to `false` for a flat list.
 
 Rows are color-coded by role words in the name, matched as whole dash-separated segments: `handoff` (book), `l10n`/`i18n`/`intl`/`locale` (globe), `fix`/`bugfix`/`hotfix` (bug), `refactor` (wrench), `test`/`spec` (beaker), and `docs`/`readme` (document). Other changelists and group headers are tinted as well; **Unassigned** stays neutral.
 

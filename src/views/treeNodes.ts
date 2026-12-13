@@ -12,7 +12,7 @@ export type GroupRef =
 	| { type: 'unassigned' }
 	| { type: 'stash'; name: string };
 
-/** A visible changelist row; `prefix` is set when the row sits inside a prefix group. */
+/** A visible changelist row; `prefix` is the nearest header it sits under, if any. */
 export interface ChangelistRowNode {
 	type: 'changelist';
 	name: string;
@@ -25,11 +25,11 @@ export type ChangelistEntryNode =
 	| { type: 'stashedChangelist'; name: string; metadata: StashMetadata }
 	| { type: 'unassignedSection' };
 
-/** Collapsible header folding changelists that share a name prefix. */
+/** Collapsible header folding changelists that share a name prefix; headers may nest. */
 export interface ChangelistPrefixGroupNode {
 	type: 'prefixGroup';
 	prefix: string;
-	members: readonly ChangelistEntryNode[];
+	members: readonly ChangelistGroupNode[];
 }
 
 /** Root-level entries rendered in the Changelists view. */
@@ -48,9 +48,9 @@ export function isEntryNode(node: ChangelistGroupNode): node is ChangelistEntryN
 	return node.type !== 'prefixGroup';
 }
 
-/** Entries a node stands for: itself, or the members of a prefix group. */
+/** Entries a node stands for: itself, or every changelist beneath a prefix group. */
 export function entriesOf(node: ChangelistGroupNode): readonly ChangelistEntryNode[] {
-	return node.type === 'prefixGroup' ? node.members : [node];
+	return node.type === 'prefixGroup' ? node.members.flatMap(entriesOf) : [node];
 }
 
 export function groupRefOf(node: ChangelistEntryNode): GroupRef {

@@ -3,7 +3,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { ChangelistStore } from '../core/changelistStore';
 import { ViewMode } from '../core/fileTree';
-import { groupBySharedPrefix } from '../core/prefixGrouping';
+import { groupBySharedPrefix, PrefixGroupNode } from '../core/prefixGrouping';
 import { getGitStatusSnapshot, getHeadCommit, getWorkingTreeLineStats, GitStatusMap } from '../core/gitUtils';
 import { groupedRenames, visibleFiles } from '../core/renames';
 import { StashMetadata, StashStore } from '../core/stashStore';
@@ -379,7 +379,7 @@ export class ChangelistWorkspace implements vscode.Disposable {
 		const flat: ChangelistGroupNode[] = [];
 		for (const grouping of groupBySharedPrefix(changelists, node => node.name)) {
 			if (grouping.type === 'group') {
-				groups.push(this.asPrefixGroup(grouping.prefix, grouping.items));
+				groups.push(this.asPrefixGroup(grouping));
 			} else {
 				flat.push(grouping.item);
 			}
@@ -387,12 +387,14 @@ export class ChangelistWorkspace implements vscode.Disposable {
 		return [...groups, ...flat];
 	}
 
-	private asPrefixGroup(prefix: string, members: readonly ChangelistEntryNode[]): ChangelistPrefixGroupNode {
+	private asPrefixGroup(group: PrefixGroupNode<ChangelistRowNode>): ChangelistPrefixGroupNode {
 		return {
 			type: 'prefixGroup',
-			prefix,
-			members: members.map(member =>
-				member.type === 'changelist' ? { ...member, prefix } : member
+			prefix: group.prefix,
+			members: group.children.map(child =>
+				child.type === 'group'
+					? this.asPrefixGroup(child)
+					: { ...child.item, prefix: group.prefix }
 			),
 		};
 	}

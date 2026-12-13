@@ -1,81 +1,94 @@
 /**
  * Folds items whose names share a leading run of dash-separated segments under
- * one header — the numbered steps of a task, or its handoff documents, read as
- * a family instead of a long flat run of sibling names.
+ * headers that may nest one level deep — the numbered steps of one task, or its
+ * handoff documents, read as a family instead of a long flat run of siblings.
  */
 
-/** Minimum shared leading segments before two names count as a family. */
+/** Minimum shared leading segments before an outermost header may stand. */
 const MIN_SHARED_SEGMENTS = 2;
 
-export type SharedPrefixGrouping<T> =
-	| { type: 'group'; prefix: string; items: T[] }
+/** Deepest nesting of headers: a group inside a group, never more. */
+const MAX_GROUP_LEVELS = 2;
+
+export type PrefixGroupingNode<T> =
+	| { type: 'group'; prefix: string; children: PrefixGroupingNode<T>[] }
 	| { type: 'item'; item: T };
 
+/** The `group` variant, for callers converting a whole grouping tree. */
+export type PrefixGroupNode<T> = Extract<PrefixGroupingNode<T>, { type: 'group' }>;
+
+interface NamedEntry<T> {
+	readonly item: T;
+	readonly segments: readonly string[];
+	readonly order: number;
+}
+
+interface OrderedNode<T> {
+	readonly node: PrefixGroupingNode<T>;
+	readonly order: number;
+}
+
 /**
- * Groups items by the longest leading prefix each shares with any other name.
- * A group is emitted where its first member would have appeared, so unrelated
- * items keep their existing order; a prefix claimed by only one item stays
- * flat. Names that share just one segment are left alone on purpose: grouping
- * on a word like `editor` would merge unrelated tasks.
+ * Groups items by the leading segments their names share. A header stands only
+ * where that prefix branches into more than one continuation: a name that just
+ * extends a single chain stays with it, so `a-b-gamma-1` and `a-b-delta-2` fold
+ * into one `a-b` header. Headers need at least [MIN_SHARED_SEGMENTS] shared
+ * segments, never nest deeper than [MAX_GROUP_LEVELS], and never stand for a
+ * single name; rows below them stay flat. A shared first word alone therefore
+ * never merges unrelated tasks.
  */
 export function groupBySharedPrefix<T>(
 	items: readonly T[],
 	nameOf: (item: T) => string
-): SharedPrefixGrouping<T>[] {
-	const names = items.map(nameOf);
-
-	const prefixes = new Map<number, string>();
-	names.forEach((name, index) => {
-		const prefix = longestSharedPrefix(name, names);
-		if (prefix) {
-			prefixes.set(index, prefix);
-		}
-	});
-
-	const members = new Map<string, number[]>();
-	for (const [index, prefix] of prefixes) {
-		members.set(prefix, [...(members.get(prefix) ?? []), index]);
-	}
-
-	const emitted = new Set<string>();
-	const groupings: SharedPrefixGrouping<T>[] = [];
-	items.forEach((item, index) => {
-		const prefix = prefixes.get(index);
-		if (!prefix) {
-			groupings.push({ type: 'item', item });
-			return;
-		}
-		if (emitted.has(prefix)) {
-			return;
-		}
-		const indices = members.get(prefix) ?? [];
-		if (indices.length < 2) {
-			groupings.push({ type: 'item', item });
-			return;
-		}
-		emitted.add(prefix);
-		groupings.push({ type: 'group', prefix, items: indices.map(member => items[member]) });
-	});
-	return groupings;
+): PrefixGroupingNode<T>[] {
+	const entries = items.map(
+		(item, order): NamedEntry<T> => ({ item, segments: nameOf(item).split('-'), order })
+	);
+	return buildNodes(entries, [], MAX_GROUP_LEVELS).map(placed => placed.node);
 }
 
-function longestSharedPrefix(name: string, names: readonly string[]): string | undefined {
-	const segments = name.split('-');
-	let longest = 0;
-	for (const other of names) {
-		if (other === name) {
+function buildNodes<T>(
+	entries: readonly NamedEntry<T>[],
+	prefix: readonly string[],
+	levelsLeft: number
+): OrderedNode<T>[] {
+	if (entries.length < 2 || levelsLeft === 0) {
+		return entries.map(leafOf);
+	}
+
+	const exact = entries.filter(entry => entry.segments.length === prefix.length);
+	const branches = new Map<string, NamedEntry<T>[]>();
+	for (const entry of entries) {
+		const segment = entry.segments[prefix.length];
+		if (segment === undefined) {
 			continue;
 		}
-		longest = Math.max(longest, sharedSegmentCount(segments, other.split('-')));
+		branches.set(segment, [...(branches.get(segment) ?? []), entry]);
 	}
-	return longest >= MIN_SHARED_SEGMENTS ? segments.slice(0, longest).join('-') : undefined;
+
+	// Nothing splits here yet: descend the single chain without spending a level.
+	if (branches.size === 1 && exact.length === 0) {
+		const [segment, branchEntries] = [...branches.entries()][0];
+		return buildNodes(branchEntries, [...prefix, segment], levelsLeft);
+	}
+
+	const opensHeader = prefix.length >= MIN_SHARED_SEGMENTS;
+	const childLevels = opensHeader ? levelsLeft - 1 : levelsLeft;
+	const children: OrderedNode<T>[] = exact.map(leafOf);
+	for (const [segment, branchEntries] of branches) {
+		children.push(...buildNodes(branchEntries, [...prefix, segment], childLevels));
+	}
+	children.sort((a, b) => a.order - b.order);
+
+	if (!opensHeader) {
+		return children;
+	}
+	return [{
+		node: { type: 'group', prefix: prefix.join('-'), children: children.map(child => child.node) },
+		order: entries[0].order,
+	}];
 }
 
-function sharedSegmentCount(a: readonly string[], b: readonly string[]): number {
-	const limit = Math.min(a.length, b.length);
-	let count = 0;
-	while (count < limit && a[count] === b[count]) {
-		count++;
-	}
-	return count;
+function leafOf<T>(entry: NamedEntry<T>): OrderedNode<T> {
+	return { node: { type: 'item', item: entry.item }, order: entry.order };
 }

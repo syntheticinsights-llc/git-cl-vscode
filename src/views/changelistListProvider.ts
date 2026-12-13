@@ -12,11 +12,11 @@ import {
 	ChangelistGroupNode,
 	ChangelistPrefixGroupNode,
 	FILE_DRAG_MIME,
+	entriesOf,
 	formatGroupDescription,
 	formatPrefixGroupDescription,
 	groupRefKey,
 	groupRefOf,
-	isEntryNode,
 	nodeFilePaths,
 	prefixGroupChildLabel,
 	sameGroupRef,
@@ -57,13 +57,8 @@ export class ChangelistListProvider
 	}
 
 	getParent(element: ChangelistGroupNode): ChangelistGroupNode | undefined {
-		if (!isEntryNode(element)) {
-			return undefined;
-		}
-		const ref = groupRefOf(element);
-		return this.workspace.getGroupNodes().find(
-			node => node.type === 'prefixGroup' &&
-				node.members.some(member => sameGroupRef(groupRefOf(member), ref))
+		return findParentGroup(this.workspace.getGroupNodes(), candidate =>
+			candidate.members.some(member => sameNode(member, element))
 		);
 	}
 
@@ -122,13 +117,18 @@ export class ChangelistListProvider
 		repoPrefix: string,
 		group: ChangelistPrefixGroupNode
 	): vscode.TreeItem {
-		const { fileCount, stats } = this.summarizeMembers(group.members);
-		const item = new vscode.TreeItem(group.prefix, vscode.TreeItemCollapsibleState.Expanded);
+		const entries = entriesOf(group);
+		const { fileCount, stats } = this.summarizeMembers(entries);
+		const parent = findParentGroup(this.workspace.getGroupNodes(), candidate =>
+			candidate.members.some(member => sameNode(member, group))
+		);
+		const label = parent ? prefixGroupChildLabel(parent.prefix, group.prefix) : group.prefix;
+		const item = new vscode.TreeItem(label, vscode.TreeItemCollapsibleState.Expanded);
 		item.id = `${repoPrefix}group:${group.prefix}`;
 		item.contextValue = 'changelistPrefixGroup';
 		item.iconPath = themeIcon(PREFIX_GROUP_ICON);
-		item.description = formatPrefixGroupDescription(group.members.length, fileCount, stats);
-		item.tooltip = `${group.members.length} changelists share the prefix "${group.prefix}"`;
+		item.description = formatPrefixGroupDescription(entries.length, fileCount, stats);
+		item.tooltip = `${entries.length} changelists share the prefix "${group.prefix}"`;
 		return item;
 	}
 
@@ -194,4 +194,31 @@ function themeIcon(icon: ChangelistIcon): vscode.ThemeIcon {
 		icon.codicon,
 		icon.color ? new vscode.ThemeColor(icon.color) : undefined
 	);
+}
+
+/** The nearest header a node sits under, matched by value so a stale snapshot still resolves. */
+function findParentGroup(
+	nodes: readonly ChangelistGroupNode[],
+	contains: (group: ChangelistPrefixGroupNode) => boolean
+): ChangelistPrefixGroupNode | undefined {
+	for (const node of nodes) {
+		if (node.type !== 'prefixGroup') {
+			continue;
+		}
+		if (contains(node)) {
+			return node;
+		}
+		const nested = findParentGroup(node.members, contains);
+		if (nested) {
+			return nested;
+		}
+	}
+	return undefined;
+}
+
+function sameNode(a: ChangelistGroupNode, b: ChangelistGroupNode): boolean {
+	if (a.type === 'prefixGroup' || b.type === 'prefixGroup') {
+		return a.type === 'prefixGroup' && b.type === 'prefixGroup' && a.prefix === b.prefix;
+	}
+	return sameGroupRef(groupRefOf(a), groupRefOf(b));
 }
