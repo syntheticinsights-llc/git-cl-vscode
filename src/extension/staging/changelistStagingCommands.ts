@@ -31,6 +31,13 @@ export function registerChangelistStagingCommands(
 		vscode.commands.registerCommand('git-cl.unstageChangelist', (...args: unknown[]) =>
 			applyChangelistAction(workspaces, args, 'unstage')
 		),
+		// VS Code passes the focused file or folder to title actions, even for whole-list commands.
+		vscode.commands.registerCommand('git-cl.stageSelectedChangelist', () =>
+			applyChangelistAction(workspaces, [], 'stage')
+		),
+		vscode.commands.registerCommand('git-cl.unstageSelectedChangelist', () =>
+			applyChangelistAction(workspaces, [], 'unstage')
+		),
 		vscode.commands.registerCommand('git-cl.stageChangelistFile', (row: unknown) =>
 			applyToChangelistFile(workspaces, row, 'stage')
 		),

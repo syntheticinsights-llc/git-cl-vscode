@@ -2,7 +2,7 @@
   "name": "git-cl-vscode",
   "displayName": "git-cl — Changelist Manager",
   "description": "Manage git changelists directly in VS Code. Organizes working changes into logical groups for focused commits.",
-  "version": "0.1.61",
+  "version": "0.1.62",
   "packageManager": "pnpm@12.9.1",
   "publisher": "waylit",
   "license": "MIT",
@@ -68,7 +68,19 @@
         "icon": "$(add)"
       },
       {
+        "command": "git-cl.stageSelectedChangelist",
+        "title": "Stage Changelist",
+        "category": "git-cl",
+        "icon": "$(add)"
+      },
+      {
         "command": "git-cl.unstageChangelist",
+        "title": "Unstage Changelist",
+        "category": "git-cl",
+        "icon": "$(remove)"
+      },
+      {
+        "command": "git-cl.unstageSelectedChangelist",
         "title": "Unstage Changelist",
         "category": "git-cl",
         "icon": "$(remove)"
@@ -270,7 +282,15 @@
           "when": "false"
         },
         {
+          "command": "git-cl.stageSelectedChangelist",
+          "when": "false"
+        },
+        {
           "command": "git-cl.stageChangelistFile",
+          "when": "false"
+        },
+        {
+          "command": "git-cl.unstageSelectedChangelist",
           "when": "false"
         },
         {
@@ -486,12 +506,12 @@
           "group": "overflow"
         },
         {
-          "command": "git-cl.stageChangelist",
+          "command": "git-cl.stageSelectedChangelist",
           "when": "view == git-cl.changelistFiles && git-cl:filesCanStage",
           "group": "navigation@1"
         },
         {
-          "command": "git-cl.unstageChangelist",
+          "command": "git-cl.unstageSelectedChangelist",
           "when": "view == git-cl.changelistFiles && git-cl:filesCanUnstage",
           "group": "navigation@2"
         },
