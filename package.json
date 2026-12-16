@@ -570,7 +570,7 @@
   },
   "scripts": {
     "build": "npm run build:extension && npm run build:cli",
-    "build:extension": "esbuild ./src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --main-fields=module,main --target=es2020 --sourcemap",
+    "build:extension": "esbuild ./src/extension/main.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --main-fields=module,main --target=es2020 --sourcemap",
     "build:cli": "esbuild ./src/cli/main.ts --bundle --outfile=dist/cli.js --format=cjs --platform=node --main-fields=module,main --target=es2020 --banner:js=\"#!/usr/bin/env node\" && chmod +x dist/cli.js",
     "watch": "npm run build:extension -- --watch",
     "package": "npm run build:extension -- --minify && npm run build:cli && vsce package $(semver -i prerelease $(node -p \"require('./package.json').version\"))",

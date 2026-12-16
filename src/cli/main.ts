@@ -1,17 +1,17 @@
 import { spawnSync } from 'child_process';
 import { parseArgs } from 'util';
-import { getGitCommonDir } from '../core/gitUtils';
-import { HiddenChangelistError } from '../core/hiddenChangelists';
-import { addCommand } from './addCommand';
+import { getGitCommonDir } from '../core/git/gitUtils';
+import { HiddenChangelistError } from '../core/changelists/hiddenChangelists';
+import { addCommand } from './commands/addCommand';
 import { CliCommand, CliExit, describeFailedCommand, OptionValues, print, printError, Repository } from './command';
-import { deleteCommand } from './deleteCommand';
-import { diffCommand } from './diffCommand';
+import { deleteCommand } from './commands/deleteCommand';
+import { diffCommand } from './commands/diffCommand';
 import { resolvePath } from './fileStatusFormat';
-import { guardEdit } from './guardEditCommand';
-import { pruneCommand } from './pruneCommand';
-import { removeCommand } from './removeCommand';
-import { reviewPromptCommand } from './reviewPromptCommand';
-import { statusCommand } from './statusCommand';
+import { guardEdit } from './commands/guardEditCommand';
+import { pruneCommand } from './commands/pruneCommand';
+import { removeCommand } from './commands/removeCommand';
+import { reviewPromptCommand } from './commands/reviewPromptCommand';
+import { statusCommand } from './commands/statusCommand';
 
 const PROG = 'git-cl';
 const MAIN_USAGE = 'git cl <command> [<args>]';

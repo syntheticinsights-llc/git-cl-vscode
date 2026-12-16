@@ -44,7 +44,7 @@ docs/cli-rewrite.md# git-cl 命令行 TS 重写
 
 ### 数据文件
 - `cl.json`：`{ "<list名>": ["<相对仓库根目录的 posix 路径>", ...] }`，缩进 2 个空格，保存时去掉空 list。写入方式是先写临时文件 `.cl.json.XXXX.tmp`，再 `rename` 覆盖。
-- `cl-stashes.json`：格式见 `src/stashStore.ts` 里的 `StashMetadata`，与 Python 版兼容。
+- `cl-stashes.json`：格式见 `src/core/changelists/stashStore.ts` 里的 `StashMetadata`，与 Python 版兼容。
 - **放在哪个目录**：Python 版用 `git rev-parse --git-dir`，在 worktree 里会落到各自的 gitdir；插件用的是 common dir（`getGitCommonDir`）。两边不一致，统一成一种之前先问用户。
 
 ### 输出格式
@@ -81,10 +81,12 @@ docs/cli-rewrite.md# git-cl 命令行 TS 重写
 
 ```
 src/
-  core/        不依赖 vscode：store、stash store、git 操作、stash 预处理/收起/恢复、锁、路径处理
-  cli/         命令行：参数解析、各子命令、输出格式化；入口 cli/main.ts
-  commands/    插件命令（已存在），改为调用 core
-  extension.ts
+├─ core/          不依赖 vscode：通用件、git 操作、changelist/store/stash、暂存与提交文档
+│  ├─ git/          gitUtils、changeStatus、stagingState、untrackedStats、renamePairing、renames
+│  ├─ changelists/  changelistStore、stashStore、hiddenChangelists、stashOperations、unassigned、prefixGrouping、reviewPrompt
+│  └─ staging/      stagingOperations、stagedCommit、commitDocument
+├─ cli/           命令行：入口 cli/main.ts，command、fileStatusFormat 与 commands/ 下各子命令
+└─ extension/     插件侧全部代码：入口 extension/main.ts，按模块分 workspace、tree、diff、repositories、changelists、staging、hiding、files、changes、commit
 ```
 
 - 现状：`changelistStore.ts`、`stashStore.ts`、`gitUtils.ts`、`fileTree.ts`、`reviewPrompt.ts` 已经不依赖 vscode。`stashOperations.ts` 不行，它里面直接调用了 `vscode.window` 的弹窗。
