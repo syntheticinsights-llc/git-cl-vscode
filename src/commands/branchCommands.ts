@@ -1,22 +1,23 @@
 import * as vscode from 'vscode';
 import { getCurrentBranch, getGitStatus, gitBranchExists, gitCheckoutBranch, gitCheckoutExistingBranch } from '../core/gitUtils';
 import { stashSingleChangelist, unstashSingleChangelist } from '../actions/stashActions';
-import { ChangelistWorkspace } from '../views/changelistWorkspace';
-import { pickChangelistForAction, resolveChangelistName } from './commandArgs';
+import { ChangelistWorkspaces } from '../views/changelistWorkspaces';
+import { changelistTargetFromArg, pickChangelistTarget } from './commandArgs';
 
-export function registerBranchCommands(scmProvider: ChangelistWorkspace): vscode.Disposable[] {
+export function registerBranchCommands(workspaces: ChangelistWorkspaces): vscode.Disposable[] {
 	return [
 		vscode.commands.registerCommand(
 			'git-cl.branchFromChangelist',
 			async (...args: unknown[]) => {
-				const gitRoot = scmProvider.getGitRoot();
-				const changelistName = resolveChangelistName(args);
-				const name = changelistName ?? await pickChangelistForAction(scmProvider, 'branch from');
-				if (!name) {
+				const target = changelistTargetFromArg(workspaces, args) ??
+					await pickChangelistTarget(workspaces, 'branch from');
+				if (!target) {
 					return;
 				}
+				const { workspace, name } = target;
+				const gitRoot = workspace.getGitRoot();
 
-				const store = scmProvider.getChangelistStore();
+				const store = workspace.getChangelistStore();
 				store.load();
 				const files = store.getFiles(name);
 				if (files.length === 0) {
@@ -82,7 +83,7 @@ export function registerBranchCommands(scmProvider: ChangelistWorkspace): vscode
 					return;
 				}
 
-				const stashStore = scmProvider.getStashStore();
+				const stashStore = workspace.getStashStore();
 				stashStore.load();
 				const stashedFiles = stashStore.getStashedFiles();
 
@@ -122,14 +123,14 @@ export function registerBranchCommands(scmProvider: ChangelistWorkspace): vscode
 					if (clFiles.length === 0) {
 						continue;
 					}
-					const success = await stashSingleChangelist(scmProvider, clName, gitRoot);
+					const success = await stashSingleChangelist(workspace, clName, gitRoot);
 					if (!success) {
 						// Rollback: unstash everything we already stashed
 						for (const stashedName of stashedByUs.reverse()) {
-							await unstashSingleChangelist(scmProvider, stashedName, gitRoot, true);
+							await unstashSingleChangelist(workspace, stashedName, gitRoot, true);
 						}
 						vscode.window.showErrorMessage(`git-cl: Failed to stash changelist "${clName}". Branch creation aborted.`);
-						await scmProvider.refresh();
+						await workspace.refresh();
 						return;
 					}
 					stashedByUs.push(clName);
@@ -141,16 +142,16 @@ export function registerBranchCommands(scmProvider: ChangelistWorkspace): vscode
 				} catch (e: unknown) {
 					// Rollback: unstash all changelists and stay on original branch
 					for (const stashedName of stashedByUs.reverse()) {
-						await unstashSingleChangelist(scmProvider, stashedName, gitRoot, true);
+						await unstashSingleChangelist(workspace, stashedName, gitRoot, true);
 					}
 					const msg = e instanceof Error ? e.message : String(e);
 					vscode.window.showErrorMessage(`git-cl: Failed to create branch "${branchName}": ${msg}`);
-					await scmProvider.refresh();
+					await workspace.refresh();
 					return;
 				}
 
 				// Unstash the target changelist only
-				const unstashSuccess = await unstashSingleChangelist(scmProvider, name, gitRoot, true);
+				const unstashSuccess = await unstashSingleChangelist(workspace, name, gitRoot, true);
 				if (!unstashSuccess) {
 					// Rollback: switch back to original branch, unstash everything
 					try {
@@ -159,14 +160,14 @@ export function registerBranchCommands(scmProvider: ChangelistWorkspace): vscode
 						}
 					} catch { /* best effort */ }
 					for (const stashedName of stashedByUs.reverse()) {
-						await unstashSingleChangelist(scmProvider, stashedName, gitRoot, true);
+						await unstashSingleChangelist(workspace, stashedName, gitRoot, true);
 					}
 					vscode.window.showErrorMessage(`git-cl: Failed to unstash changelist "${name}" on new branch. Rolled back to original branch.`);
-					await scmProvider.refresh();
+					await workspace.refresh();
 					return;
 				}
 
-				await scmProvider.refresh();
+				await workspace.refresh();
 				vscode.window.showInformationMessage(
 					`git-cl: Created branch "${branchName}" with changelist "${name}".`
 				);

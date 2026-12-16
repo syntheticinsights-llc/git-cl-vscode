@@ -1,27 +1,46 @@
 import * as vscode from 'vscode';
 import { stashSingleChangelist, unstashSingleChangelist } from '../actions/stashActions';
-import { ChangelistWorkspace } from '../views/changelistWorkspace';
-import { pickChangelistForAction, pickStashedChangelistForAction, resolveChangelistName, resolveStashName } from './commandArgs';
+import { ChangelistWorkspaces } from '../views/changelistWorkspaces';
+import {
+	changelistTargetFromArg,
+	pickChangelistTarget,
+	pickStashedChangelistTarget,
+	stashTargetFromArg,
+} from './commandArgs';
 
-export function registerVisibilityCommands(scmProvider: ChangelistWorkspace): vscode.Disposable[] {
+export function registerVisibilityCommands(workspaces: ChangelistWorkspaces): vscode.Disposable[] {
 	return [
 		vscode.commands.registerCommand('git-cl.hideChangelist', async (...args: unknown[]) => {
-			const name = resolveChangelistName(args) ?? await pickChangelistForAction(scmProvider, 'hide');
-			if (name && await stashSingleChangelist(scmProvider, name, scmProvider.getGitRoot())) {
-				await scmProvider.refresh();
+			const target = changelistTargetFromArg(workspaces, args) ??
+				await pickChangelistTarget(workspaces, 'hide');
+			if (!target) {
+				return;
+			}
+			const { workspace, name } = target;
+			if (await stashSingleChangelist(workspace, name, workspace.getGitRoot())) {
+				await workspace.refresh();
 			}
 		}),
 		vscode.commands.registerCommand('git-cl.showChangelist', async (...args: unknown[]) => {
-			const name = resolveStashName(args) ?? await pickStashedChangelistForAction(scmProvider, 'show');
-			if (name && await unstashSingleChangelist(scmProvider, name, scmProvider.getGitRoot(), false)) {
-				await scmProvider.refresh();
+			const target = stashTargetFromArg(workspaces, args) ??
+				await pickStashedChangelistTarget(workspaces, 'show');
+			if (!target) {
+				return;
+			}
+			const { workspace, name } = target;
+			if (await unstashSingleChangelist(workspace, name, workspace.getGitRoot(), false)) {
+				await workspace.refresh();
 			}
 		}),
 		vscode.commands.registerCommand(
 			'git-cl.stashAllChangelists',
 			async () => {
-				const gitRoot = scmProvider.getGitRoot();
-				const store = scmProvider.getChangelistStore();
+				const workspace = workspaces.getActiveWorkspace();
+				if (!workspace) {
+					return;
+				}
+				const gitRoot = workspace.getGitRoot();
+				const store = workspace.getChangelistStore();
 				store.load();
 				const names = [...store.getNames()];
 
@@ -32,13 +51,13 @@ export function registerVisibilityCommands(scmProvider: ChangelistWorkspace): vs
 
 				let stashedCount = 0;
 				for (const name of names) {
-					const success = await stashSingleChangelist(scmProvider, name, gitRoot);
+					const success = await stashSingleChangelist(workspace, name, gitRoot);
 					if (success) {
 						stashedCount++;
 					}
 				}
 
-				await scmProvider.refresh();
+				await workspace.refresh();
 				if (stashedCount > 0) {
 					vscode.window.showInformationMessage(
 						`git-cl: Stashed ${stashedCount} changelist(s).`
@@ -49,8 +68,12 @@ export function registerVisibilityCommands(scmProvider: ChangelistWorkspace): vs
 		vscode.commands.registerCommand(
 			'git-cl.unstashAllChangelists',
 			async () => {
-				const gitRoot = scmProvider.getGitRoot();
-				const stashStore = scmProvider.getStashStore();
+				const workspace = workspaces.getActiveWorkspace();
+				if (!workspace) {
+					return;
+				}
+				const gitRoot = workspace.getGitRoot();
+				const stashStore = workspace.getStashStore();
 				stashStore.load();
 				const names = [...stashStore.getNames()];
 
@@ -61,13 +84,13 @@ export function registerVisibilityCommands(scmProvider: ChangelistWorkspace): vs
 
 				let unstashedCount = 0;
 				for (const name of names) {
-					const success = await unstashSingleChangelist(scmProvider, name, gitRoot, false);
+					const success = await unstashSingleChangelist(workspace, name, gitRoot, false);
 					if (success) {
 						unstashedCount++;
 					}
 				}
 
-				await scmProvider.refresh();
+				await workspace.refresh();
 				if (unstashedCount > 0) {
 					vscode.window.showInformationMessage(
 						`git-cl: Unstashed ${unstashedCount} changelist(s).`

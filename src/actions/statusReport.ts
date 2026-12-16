@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { getGitStatus } from '../core/gitUtils';
 import { ChangelistWorkspace } from '../views/changelistWorkspace';
+import { ChangelistWorkspaces } from '../views/changelistWorkspaces';
 
 // ANSI color codes for output channel formatting
 const RESET = '\x1b[0m';
@@ -53,13 +54,30 @@ function colorizeStatus(status: string): string {
 }
 
 /**
- * Show formatted changelist status in the output channel.
+ * Show formatted changelist status for every open repository in the output channel.
  */
 export async function showFormattedStatus(
 	outputChannel: vscode.OutputChannel,
-	workspace: ChangelistWorkspace,
-	gitRoot: string
+	workspaces: ChangelistWorkspaces
 ): Promise<void> {
+	const all = workspaces.getWorkspaces();
+	outputChannel.clear();
+	for (const [index, workspace] of all.entries()) {
+		if (index > 0) {
+			outputChannel.appendLine('');
+		}
+		await appendWorkspaceStatus(outputChannel, workspace, workspaces, all.length > 1);
+	}
+	outputChannel.show(true);
+}
+
+async function appendWorkspaceStatus(
+	outputChannel: vscode.OutputChannel,
+	workspace: ChangelistWorkspace,
+	workspaces: ChangelistWorkspaces,
+	includeRepoLabel: boolean
+): Promise<void> {
+	const gitRoot = workspace.getGitRoot();
 	const store = workspace.getChangelistStore();
 	store.load();
 	const stashStore = workspace.getStashStore();
@@ -78,8 +96,8 @@ export async function showFormattedStatus(
 	const activeNames = Object.keys(changelists);
 	const stashedNames = Object.keys(stashData);
 
-	outputChannel.clear();
-	outputChannel.appendLine(`${BOLD}=== git-cl status ===${RESET}`);
+	const headerSuffix = includeRepoLabel ? ` — ${workspaces.getRepoLabel(gitRoot)}` : '';
+	outputChannel.appendLine(`${BOLD}=== git-cl status${headerSuffix} ===${RESET}`);
 	outputChannel.appendLine('');
 
 	// Active changelists section
@@ -151,6 +169,4 @@ export async function showFormattedStatus(
 		`${DIM}${activeNames.length} changelist(s), ${totalActive} assigned file(s), ` +
 		`${unassigned.length} unassigned, ${stashedNames.length} stashed${RESET}`
 	);
-
-	outputChannel.show(true);
 }

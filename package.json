@@ -2,7 +2,7 @@
   "name": "git-cl-vscode",
   "displayName": "git-cl — Changelist Manager",
   "description": "Manage git changelists directly in VS Code. Organizes working changes into logical groups for focused commits.",
-  "version": "0.1.46",
+  "version": "0.1.61",
   "packageManager": "pnpm@12.9.1",
   "publisher": "waylit",
   "license": "MIT",
@@ -25,12 +25,6 @@
   },
   "contributes": {
     "commands": [
-      {
-        "command": "git-cl.switchRepository",
-        "title": "Switch Repository",
-        "category": "git-cl",
-        "icon": "$(repo)"
-      },
       {
         "command": "git-cl.showStatus",
         "title": "Show Changelist Status",
@@ -80,10 +74,16 @@
         "icon": "$(remove)"
       },
       {
-        "command": "git-cl.commitChangelist",
-        "title": "Commit Changelist",
+        "command": "git-cl.stageChangelistFile",
+        "title": "Stage File Changes",
         "category": "git-cl",
-        "icon": "$(check)"
+        "icon": "$(add)"
+      },
+      {
+        "command": "git-cl.unstageChangelistFile",
+        "title": "Unstage File Changes",
+        "category": "git-cl",
+        "icon": "$(remove)"
       },
       {
         "command": "git-cl.diffChangelist",
@@ -160,6 +160,60 @@
         "title": "Edit Review Prompt Template",
         "category": "git-cl",
         "icon": "$(edit)"
+      },
+      {
+        "command": "git-cl.refreshChanges",
+        "title": "Refresh Changes",
+        "category": "git-cl",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "git-cl.stageChange",
+        "title": "Stage File",
+        "category": "git-cl",
+        "icon": "$(add)"
+      },
+      {
+        "command": "git-cl.unstageChange",
+        "title": "Unstage File",
+        "category": "git-cl",
+        "icon": "$(remove)"
+      },
+      {
+        "command": "git-cl.unstageAllChanges",
+        "title": "Unstage All Changes",
+        "category": "git-cl",
+        "icon": "$(remove)"
+      },
+      {
+        "command": "git-cl.generateCommitMessage",
+        "title": "Generate Commit Message",
+        "category": "git-cl",
+        "icon": "$(sparkle)"
+      },
+      {
+        "command": "git-cl.commitMessageEditor",
+        "title": "Commit Staged Changes",
+        "category": "git-cl",
+        "icon": "$(check)"
+      },
+      {
+        "command": "git-cl.openChangeDiff",
+        "title": "Open Changes Diff",
+        "category": "git-cl",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "git-cl.favoriteRepository",
+        "title": "Add to Favorites",
+        "category": "git-cl",
+        "icon": "$(star-empty)"
+      },
+      {
+        "command": "git-cl.unfavoriteRepository",
+        "title": "Remove from Favorites",
+        "category": "git-cl",
+        "icon": "$(star-full)"
       }
     ],
     "viewsContainers": {
@@ -174,6 +228,12 @@
     "views": {
       "git-cl": [
         {
+          "id": "git-cl.repositories",
+          "name": "Repositories",
+          "icon": "$(repo)",
+          "when": "git-cl:hasGitRoot && git-cl:hasMultipleRepos"
+        },
+        {
           "id": "git-cl.changelists",
           "name": "Changelists",
           "icon": "$(list-unordered)",
@@ -183,6 +243,12 @@
           "id": "git-cl.changelistFiles",
           "name": "Files",
           "icon": "$(files)",
+          "when": "git-cl:hasGitRoot"
+        },
+        {
+          "id": "git-cl.changes",
+          "name": "Changes",
+          "icon": "$(git-compare)",
           "when": "git-cl:hasGitRoot"
         }
       ]
@@ -194,7 +260,69 @@
       }
     ],
     "menus": {
+      "commandPalette": [
+        {
+          "command": "git-cl.favoriteRepository",
+          "when": "false"
+        },
+        {
+          "command": "git-cl.unfavoriteRepository",
+          "when": "false"
+        },
+        {
+          "command": "git-cl.stageChangelistFile",
+          "when": "false"
+        },
+        {
+          "command": "git-cl.unstageChangelistFile",
+          "when": "false"
+        },
+        {
+          "command": "git-cl.stageChange",
+          "when": "false"
+        },
+        {
+          "command": "git-cl.unstageChange",
+          "when": "false"
+        },
+        {
+          "command": "git-cl.unstageAllChanges",
+          "when": "false"
+        },
+        {
+          "command": "git-cl.generateCommitMessage",
+          "when": "false"
+        },
+        {
+          "command": "git-cl.commitMessageEditor",
+          "when": "false"
+        },
+        {
+          "command": "git-cl.openChangeDiff",
+          "when": "false"
+        }
+      ],
       "view/item/context": [
+        {
+          "command": "git-cl.favoriteRepository",
+          "when": "view == git-cl.repositories && viewItem == repository",
+          "group": "inline@1"
+        },
+        {
+          "command": "git-cl.unfavoriteRepository",
+          "when": "view == git-cl.repositories && viewItem == favoriteRepository",
+          "group": "inline@1"
+        },
+        {
+          "command": "git-cl.favoriteRepository",
+          "when": "view == git-cl.repositories && viewItem == repository",
+          "group": "1_favorite@1"
+        },
+        {
+          "command": "git-cl.unfavoriteRepository",
+          "when": "view == git-cl.repositories && viewItem == favoriteRepository",
+          "group": "1_favorite@1"
+        },
         {
           "command": "git-cl.hideChangelist",
           "when": "view == git-cl.changelists && viewItem == changelist",
@@ -208,37 +336,12 @@
         {
           "command": "git-cl.stageChangelist",
           "when": "view == git-cl.changelists && viewItem == changelist",
-          "group": "inline@1"
-        },
-        {
-          "command": "git-cl.unstageChangelist",
-          "when": "view == git-cl.changelists && viewItem == changelist",
-          "group": "inline@2"
-        },
-        {
-          "command": "git-cl.commitChangelist",
-          "when": "view == git-cl.changelists && viewItem == changelist",
-          "group": "inline@3"
-        },
-        {
-          "command": "git-cl.deleteChangelist",
-          "when": "view == git-cl.changelists && viewItem == changelist",
-          "group": "inline@9"
-        },
-        {
-          "command": "git-cl.stageChangelist",
-          "when": "view == git-cl.changelists && viewItem == changelist",
           "group": "1_modification@1"
         },
         {
           "command": "git-cl.unstageChangelist",
           "when": "view == git-cl.changelists && viewItem == changelist",
           "group": "1_modification@2"
-        },
-        {
-          "command": "git-cl.commitChangelist",
-          "when": "view == git-cl.changelists && viewItem == changelist",
-          "group": "1_modification@3"
         },
         {
           "command": "git-cl.deleteChangelist",
@@ -278,31 +381,41 @@
         {
           "command": "git-cl.deleteChangelist",
           "when": "view == git-cl.changelists && viewItem == stashedChangelist",
-          "group": "inline@9"
-        },
-        {
-          "command": "git-cl.deleteChangelist",
-          "when": "view == git-cl.changelists && viewItem == stashedChangelist",
           "group": "1_modification@1"
         },
         {
-          "command": "git-cl.openFileDiff",
-          "when": "view == git-cl.changelistFiles && viewItem == changelistFile",
+          "command": "git-cl.stageChangelistFile",
+          "when": "view == git-cl.changelistFiles && viewItem =~ /^changelistFile(Stage|StageUnstage)$/",
           "group": "inline@1"
         },
         {
-          "command": "git-cl.removeFromChangelist",
-          "when": "view == git-cl.changelistFiles && viewItem =~ /^changelist(File|Folder)$/",
+          "command": "git-cl.unstageChangelistFile",
+          "when": "view == git-cl.changelistFiles && viewItem =~ /^changelistFile(Unstage|StageUnstage)$/",
           "group": "inline@2"
         },
         {
           "command": "git-cl.removeFromChangelist",
-          "when": "view == git-cl.changelistFiles && viewItem =~ /^changelist(File|Folder)$/",
-          "group": "1_modification"
+          "when": "view == git-cl.changelistFiles && viewItem =~ /^changelist(File|Folder)/",
+          "group": "inline@3"
+        },
+        {
+          "command": "git-cl.stageChangelistFile",
+          "when": "view == git-cl.changelistFiles && viewItem =~ /^changelistFile(Stage|StageUnstage)$/",
+          "group": "1_modification@1"
+        },
+        {
+          "command": "git-cl.unstageChangelistFile",
+          "when": "view == git-cl.changelistFiles && viewItem =~ /^changelistFile(Unstage|StageUnstage)$/",
+          "group": "1_modification@2"
+        },
+        {
+          "command": "git-cl.removeFromChangelist",
+          "when": "view == git-cl.changelistFiles && viewItem =~ /^changelist(File|Folder)/",
+          "group": "1_modification@3"
         },
         {
           "command": "git-cl.openFileDiff",
-          "when": "view == git-cl.changelistFiles && viewItem == changelistFile",
+          "when": "view == git-cl.changelistFiles && viewItem =~ /^changelistFile/",
           "group": "2_diff"
         },
         {
@@ -314,14 +427,39 @@
           "command": "git-cl.addToChangelist",
           "when": "view == git-cl.changelistFiles && viewItem =~ /^unassigned(File|Folder)$/",
           "group": "1_modification"
+        },
+        {
+          "command": "git-cl.unstageChange",
+          "when": "view == git-cl.changes && viewItem == changesStagedFile",
+          "group": "inline@1"
+        },
+        {
+          "command": "git-cl.unstageChange",
+          "when": "view == git-cl.changes && viewItem == changesStagedFile",
+          "group": "1_modification@1"
+        },
+        {
+          "command": "git-cl.stageChange",
+          "when": "view == git-cl.changes && viewItem == changesUnstagedFile",
+          "group": "inline@1"
+        },
+        {
+          "command": "git-cl.stageChange",
+          "when": "view == git-cl.changes && viewItem == changesUnstagedFile",
+          "group": "1_modification@1"
+        },
+        {
+          "command": "git-cl.unstageAllChanges",
+          "when": "view == git-cl.changes && viewItem == changesStagedSection",
+          "group": "inline@1"
+        },
+        {
+          "command": "git-cl.unstageAllChanges",
+          "when": "view == git-cl.changes && viewItem == changesStagedSection",
+          "group": "1_modification@1"
         }
       ],
       "view/title": [
-        {
-          "command": "git-cl.switchRepository",
-          "when": "view == git-cl.changelists && git-cl:hasMultipleRepos",
-          "group": "navigation@0"
-        },
         {
           "command": "git-cl.pruneAllChangelists",
           "when": "view == git-cl.changelists",
@@ -348,13 +486,40 @@
           "group": "overflow"
         },
         {
+          "command": "git-cl.stageChangelist",
+          "when": "view == git-cl.changelistFiles && git-cl:filesCanStage",
+          "group": "navigation@1"
+        },
+        {
+          "command": "git-cl.unstageChangelist",
+          "when": "view == git-cl.changelistFiles && git-cl:filesCanUnstage",
+          "group": "navigation@2"
+        },
+        {
           "command": "git-cl.viewAsTree",
           "when": "view == git-cl.changelistFiles && git-cl:viewMode == list",
-          "group": "navigation@1"
+          "group": "navigation@3"
         },
         {
           "command": "git-cl.viewAsList",
           "when": "view == git-cl.changelistFiles && git-cl:viewMode == tree",
+          "group": "navigation@3"
+        },
+        {
+          "command": "git-cl.generateCommitMessage",
+          "when": "view == git-cl.changes",
+          "group": "navigation@0"
+        },
+        {
+          "command": "git-cl.refreshChanges",
+          "when": "view == git-cl.changes",
+          "group": "navigation@1"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "git-cl.commitMessageEditor",
+          "when": "resourceScheme == git-cl-commit",
           "group": "navigation@1"
         }
       ],
@@ -366,6 +531,14 @@
         }
       ]
     },
+    "keybindings": [
+      {
+        "command": "git-cl.commitMessageEditor",
+        "key": "ctrl+enter",
+        "mac": "cmd+enter",
+        "when": "editorTextFocus && resourceScheme == git-cl-commit"
+      }
+    ],
     "configuration": {
       "title": "git-cl",
       "properties": {

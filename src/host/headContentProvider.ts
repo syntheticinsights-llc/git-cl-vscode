@@ -12,21 +12,19 @@ export class HeadContentProvider implements vscode.TextDocumentContentProvider {
 	readonly onDidChange = this.changeEmitter.event;
 	/** HEAD content per repository path; cleared whenever HEAD moves, which is the only way it can change. */
 	private readonly cache = new Map<string, string>();
-	private defaultGitRoot: string;
 
-	constructor(gitRoot: string, private readonly outputChannel?: vscode.OutputChannel) {
-		this.defaultGitRoot = gitRoot;
-	}
-
-	setDefaultGitRoot(gitRoot: string): void {
-		this.defaultGitRoot = gitRoot;
-	}
+	constructor(private readonly outputChannel?: vscode.OutputChannel) {}
 
 	/** VS Code caches provided content, so loaded HEAD documents must be told when HEAD moves. */
-	reloadOpenDocuments(): void {
-		this.cache.clear();
+	reloadRepository(gitRoot: string): void {
+		const cachePrefix = `${gitRoot}\u0000`;
+		for (const key of [...this.cache.keys()]) {
+			if (key.startsWith(cachePrefix)) {
+				this.cache.delete(key);
+			}
+		}
 		for (const document of vscode.workspace.textDocuments) {
-			if (document.uri.scheme === HEAD_SCHEME) {
+			if (document.uri.scheme === HEAD_SCHEME && decodeURIComponent(document.uri.query) === gitRoot) {
 				this.changeEmitter.fire(document.uri);
 			}
 		}
@@ -41,9 +39,12 @@ export class HeadContentProvider implements vscode.TextDocumentContentProvider {
 			this.log(`head [empty] ${relativePath} (0ms)`);
 			return Promise.resolve('');
 		}
-		// The query carries the repository the diff belongs to; without it every
-		// repository would be served from this provider's own checkout.
-		const gitRoot = uri.query ? decodeURIComponent(uri.query) : this.defaultGitRoot;
+		// The query carries the repository the diff belongs to.
+		const gitRoot = uri.query ? decodeURIComponent(uri.query) : '';
+		if (!gitRoot) {
+			this.log(`head [missing-repo] ${relativePath}`);
+			return Promise.resolve('');
+		}
 		const key = `${gitRoot}\u0000${relativePath}`;
 		const cached = this.cache.get(key);
 		if (cached !== undefined) {

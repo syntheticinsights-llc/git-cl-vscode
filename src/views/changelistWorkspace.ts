@@ -2,86 +2,94 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
 import { ChangelistStore } from '../core/changelistStore';
+import {
+	ChangesSnapshot,
+	emptyChangesSnapshot,
+} from '../core/changeStatus';
 import { ViewMode } from '../core/fileTree';
-import { groupBySharedPrefix, PrefixGroupNode } from '../core/prefixGrouping';
 import { getGitStatusSnapshot, getHeadCommit, getWorkingTreeLineStats, GitStatusMap } from '../core/gitUtils';
+import { groupBySharedPrefix, PrefixGroupingNode } from '../core/prefixGrouping';
 import { groupedRenames, visibleFiles } from '../core/renames';
+import { detectRenamePairs } from '../core/renamePairing';
 import { StashMetadata, StashStore } from '../core/stashStore';
+import {
+	classifyStagingState,
+	FileStagingState,
+	StagingSummary,
+	summarizeStaging,
+} from '../core/stagingState';
 import { unassignedFiles } from '../core/unassigned';
 import { getUntrackedLineStats, LineStats } from '../core/untrackedStats';
-import { HEAD_SCHEME, HeadContentProvider } from '../host/headContentProvider';
+import { getBuiltinGitRepository } from '../host/builtinGit';
+import { HeadContentProvider } from '../host/headContentProvider';
+import { IndexContentProvider } from '../host/indexContentProvider';
 import { WorkingTreeFileState } from '../host/workingTreeDiff';
-import {
-	ChangelistEntryNode,
-	ChangelistGroupNode,
-	ChangelistPrefixGroupNode,
-	ChangelistRowNode,
-	entriesOf,
-	GroupRef,
-	groupRefKey,
-	groupRefOf,
-	sameGroupRef,
-} from './treeNodes';
+import { RepoRef } from '../host/workspaceRepos';
+import { GroupRef } from './treeNodes';
+import { compareWorkspaceCaches, WorkspaceCaches } from './workspaceCacheDiff';
+import { ChangelistViewSettings } from './changelistViewSettings';
 
-const VIEW_MODE_CONTEXT_KEY = 'git-cl:viewMode';
-const SELECTED_GROUP_KEY_PREFIX = 'git-cl.selectedGroup:';
+export interface WorkspaceDataChange {
+	readonly repoSummaryChanged: boolean;
+	readonly listDataChanged: boolean;
+	readonly filesDataChanged: boolean;
+	readonly changesDataChanged: boolean;
+}
 
 /**
  * Shared state and repository coordinator behind the two native views:
  * the Changelists list and the Files tree for the selected changelist.
  */
 export class ChangelistWorkspace implements vscode.Disposable {
-	private readonly _onDidChangeData = new vscode.EventEmitter<void>();
+	private readonly _onDidChangeData = new vscode.EventEmitter<WorkspaceDataChange>();
 	readonly onDidChangeData = this._onDidChangeData.event;
 
-	private readonly _onDidChangeSelection = new vscode.EventEmitter<GroupRef | undefined>();
-	readonly onDidChangeSelection = this._onDidChangeSelection.event;
-
-	private changelistStore: ChangelistStore;
-	private stashStore: StashStore;
+	private readonly changelistStore: ChangelistStore;
+	private readonly stashStore: StashStore;
 	private readonly disposables: vscode.Disposable[] = [];
 	private repoWatchers: vscode.Disposable[] = [];
 
 	private refreshTimeout: ReturnType<typeof setTimeout> | undefined;
 	private lastWarnedMissingFiles = new Set<string>();
+	private lastGitStatusSignature: string | undefined;
 	private refreshToken = 0;
+	private ready = false;
 
 	// Cached data from the last refresh
 	private cachedChangelists: Record<string, string[]> = {};
 	private cachedStashData: Record<string, StashMetadata> = {};
 	private cachedGitStatus: GitStatusMap = new Map();
+	private cachedChanges: ChangesSnapshot = emptyChangesSnapshot();
+	private cachedChangesError: string | undefined;
 	private cachedRenames = new Map<string, string>();
 	private cachedUnassigned: string[] = [];
 	private cachedLineStats = new Map<string, LineStats>();
-	/** Built once per refresh so the view keeps stable element identity between renders. */
-	private groupNodes: ChangelistGroupNode[] = [];
 
-	private gitRoot: string;
-	private gitCommonDir: string;
+	private readonly gitRoot: string;
+	private readonly gitCommonDir: string;
+	private readonly gitDir: string;
 	private readonly headContentProvider: HeadContentProvider;
+	private readonly indexContentProvider: IndexContentProvider;
 	private lastHeadCommit: string | null | undefined;
-	private selectedGroup: GroupRef | undefined;
+	private lastIndexStamp: string | undefined;
 
 	constructor(
-		private readonly context: vscode.ExtensionContext,
-		gitRoot: string,
-		private readonly outputChannel?: vscode.OutputChannel,
-		gitCommonDir?: string
+		repo: RepoRef,
+		private readonly settings: ChangelistViewSettings,
+		private readonly outputChannel: vscode.OutputChannel | undefined,
+		headContentProvider: HeadContentProvider,
+		indexContentProvider: IndexContentProvider
 	) {
-		this.gitRoot = gitRoot;
-		this.gitCommonDir = gitCommonDir ?? path.join(gitRoot, '.git');
+		this.gitRoot = repo.root;
+		this.gitCommonDir = repo.commonDir;
+		this.gitDir = repo.gitDir;
 		this.changelistStore = new ChangelistStore(this.gitRoot, this.gitCommonDir);
 		this.stashStore = new StashStore(this.gitRoot, this.gitCommonDir);
-		this.selectedGroup = this.loadRememberedGroup(this.gitRoot);
+		this.headContentProvider = headContentProvider;
+		this.indexContentProvider = indexContentProvider;
+		this.disposables.push(this._onDidChangeData);
 
-		this.headContentProvider = new HeadContentProvider(this.gitRoot, this.outputChannel);
-		this.disposables.push(
-			this._onDidChangeData,
-			this._onDidChangeSelection,
-			vscode.workspace.registerTextDocumentContentProvider(HEAD_SCHEME, this.headContentProvider)
-		);
-
-		this.setupGlobalListeners();
+		this.setupDocumentListeners();
 		this.setupRepoWatchers();
 		this.refresh().catch(err => {
 			const msg = err instanceof Error ? err.message : String(err);
@@ -89,42 +97,54 @@ export class ChangelistWorkspace implements vscode.Disposable {
 		});
 	}
 
-	/** Switches both views to another repository and reloads its changelists and watchers. */
-	async setRepository(gitRoot: string, gitCommonDir?: string): Promise<void> {
-		const nextCommonDir = gitCommonDir ?? path.join(gitRoot, '.git');
-		if (this.gitRoot === gitRoot && this.gitCommonDir === nextCommonDir) {
-			return;
-		}
-		this.gitRoot = gitRoot;
-		this.gitCommonDir = nextCommonDir;
-		this.changelistStore = new ChangelistStore(this.gitRoot, this.gitCommonDir);
-		this.stashStore = new StashStore(this.gitRoot, this.gitCommonDir);
-		this.headContentProvider.setDefaultGitRoot(this.gitRoot);
-		this.lastHeadCommit = undefined;
-		this.lastWarnedMissingFiles = new Set();
-		this.cachedChangelists = {};
-		this.cachedStashData = {};
-		this.cachedGitStatus = new Map();
-		this.cachedRenames = new Map();
-		this.cachedUnassigned = [];
-		this.cachedLineStats = new Map();
-		this.groupNodes = [];
-		this.selectedGroup = this.loadRememberedGroup(this.gitRoot);
-		this.setupRepoWatchers();
-		await this.refresh();
+	/** Whether the first full snapshot has been applied. */
+	isReady(): boolean {
+		return this.ready;
 	}
 
 	getViewMode(): ViewMode {
-		return vscode.workspace.getConfiguration('git-cl').get<ViewMode>('viewMode', 'tree');
+		return this.settings.getViewMode();
+	}
+
+	/** Number of changed files in the last snapshot, used by the repository navigation column. */
+	getChangedFileCount(): number {
+		return this.cachedGitStatus.size;
+	}
+
+	/** The real index split for the Changes column, independent of changelists. */
+	getChanges(): ChangesSnapshot {
+		return this.cachedChanges;
+	}
+
+	/** Why the last git status read failed, if it failed; the Changes column shows this instead of an empty repo. */
+	getChangesError(): string | undefined {
+		return this.cachedChangesError;
+	}
+
+	/** Active and hidden changelists only; shared by the list badge and repository column. */
+	getChangelistCount(): number {
+		return Object.keys(this.cachedChangelists).length + Object.keys(this.cachedStashData).length;
 	}
 
 	/** Whether changelists sharing a name prefix fold under a group header. */
 	isPrefixGroupingEnabled(): boolean {
-		return vscode.workspace.getConfiguration('git-cl').get<boolean>('groupChangelists', true);
+		return this.settings.isPrefixGroupingEnabled();
 	}
 
 	getCompactFolders(): boolean {
-		return vscode.workspace.getConfiguration('scm').get<boolean>('compactFolders', true);
+		return this.settings.getCompactFolders();
+	}
+
+	getChangelistNames(): string[] {
+		return Object.keys(this.cachedChangelists);
+	}
+
+	getStashedChangelists(): { name: string; metadata: StashMetadata }[] {
+		return Object.entries(this.cachedStashData).map(([name, metadata]) => ({ name, metadata }));
+	}
+
+	hasUnassignedFiles(): boolean {
+		return this.cachedUnassigned.length > 0;
 	}
 
 	getChangelistStore(): ChangelistStore {
@@ -139,38 +159,25 @@ export class ChangelistWorkspace implements vscode.Disposable {
 		return this.gitRoot;
 	}
 
-	/** Clears cached HEAD contents and notifies open `git-cl-head` diff editors to reload. */
+	logDiagnostic(message: string): void {
+		this.outputChannel?.appendLine(`[${new Date().toISOString()}] git-cl: ${message}`);
+	}
+
+	/** Clears cached HEAD contents and notifies open `git-cl-head` diff editors for this repo to reload. */
 	reloadHeadDocuments(): void {
-		this.headContentProvider.reloadOpenDocuments();
+		this.headContentProvider.reloadRepository(this.gitRoot);
 	}
 
-	getGroupNodes(): ChangelistGroupNode[] {
-		return this.groupNodes;
-	}
-
-	/** Every selectable row, with prefix groups flattened away. */
-	getEntries(): ChangelistEntryNode[] {
-		return this.groupNodes.flatMap(entriesOf);
-	}
-
-	getSelectedGroup(): GroupRef | undefined {
-		return this.selectedGroup;
-	}
-
-	getSelectedGroupNode(): ChangelistEntryNode | undefined {
-		if (!this.selectedGroup) {
-			return undefined;
-		}
-		return this.getEntries().find(node => sameGroupRef(groupRefOf(node), this.selectedGroup));
-	}
-
-	selectGroup(group: GroupRef | undefined): void {
-		if (sameGroupRef(this.selectedGroup, group)) {
-			return;
-		}
-		this.selectedGroup = group;
-		this.rememberGroup(this.gitRoot, group);
-		this._onDidChangeSelection.fire(group);
+	/** Every selectable row identity in displayed order, with prefix groups flattened away. */
+	getGroupRefs(): GroupRef[] {
+		const changelists = this.orderedChangelistNames()
+			.map((name): GroupRef => ({ repoRoot: this.gitRoot, type: 'changelist', name }));
+		const stashes = Object.keys(this.cachedStashData)
+			.map((name): GroupRef => ({ repoRoot: this.gitRoot, type: 'stash', name }));
+		const unassigned: GroupRef[] = this.cachedUnassigned.length > 0
+			? [{ repoRoot: this.gitRoot, type: 'unassigned' }]
+			: [];
+		return [...changelists, ...stashes, ...unassigned];
 	}
 
 	getGroupFiles(group: GroupRef): readonly string[] {
@@ -217,6 +224,21 @@ export class ChangelistWorkspace implements vscode.Disposable {
 		return this.cachedGitStatus.get(filePath);
 	}
 
+	getFileStagingState(filePath: string, renamedFrom?: string): FileStagingState {
+		return classifyStagingState(
+			renamedFrom ? [filePath, renamedFrom] : [filePath],
+			this.cachedGitStatus
+		);
+	}
+
+	getGroupStagingSummary(group: GroupRef): StagingSummary {
+		return summarizeStaging(
+			this.getVisibleFiles(group),
+			this.getGroupRenames(group),
+			this.cachedGitStatus
+		);
+	}
+
 	isFileMissing(filePath: string): boolean {
 		const status = this.cachedGitStatus.get(filePath) ?? '  ';
 		const isDeleted = status[1] === 'D' || (status[0] === 'D' && status[1] === ' ');
@@ -233,7 +255,12 @@ export class ChangelistWorkspace implements vscode.Disposable {
 		if (isDeleted) {
 			return 'deleted';
 		}
-		if (status === '??' || !fs.existsSync(path.join(this.gitRoot, filePath))) {
+		// A paired move keeps its new side untracked in git; the HEAD side is the
+		// old path, so the row reviews as old→new instead of a brand-new file.
+		if (status === '??' && !renamedFrom) {
+			return 'untracked';
+		}
+		if (!fs.existsSync(path.join(this.gitRoot, filePath))) {
 			return 'untracked';
 		}
 		const isAdded = (status[0] === 'A' || status[1] === 'A') && !renamedFrom;
@@ -278,18 +305,28 @@ export class ChangelistWorkspace implements vscode.Disposable {
 		const gitRoot = this.gitRoot;
 		const changelistStore = this.changelistStore;
 		const stashStore = this.stashStore;
+		const isStale = () => token !== this.refreshToken;
 
 		changelistStore.load();
 		stashStore.load();
 
 		let gitStatus: GitStatusMap;
 		let renames = new Map<string, string>();
+		let changes: ChangesSnapshot = emptyChangesSnapshot();
+		let changesError: string | undefined;
 		try {
-			({ status: gitStatus, renames } = await getGitStatusSnapshot(gitRoot));
+			({ status: gitStatus, renames, changes } = await getGitStatusSnapshot(gitRoot));
 		} catch (err) {
+			if (isStale()) {
+				return;
+			}
 			const errMsg = err instanceof Error ? err.message : String(err);
 			this.outputChannel?.appendLine(`git-cl: Failed to read git status: ${errMsg}`);
+			changesError = errMsg;
 			gitStatus = new Map();
+		}
+		if (isStale()) {
+			return;
 		}
 
 		const changelists = changelistStore.getAll();
@@ -305,43 +342,97 @@ export class ChangelistWorkspace implements vscode.Disposable {
 		const allActiveFiles = [...assignedFiles, ...unassigned];
 		const untracked = allActiveFiles.filter(file => gitStatus.get(file) === '??');
 
-		const [headCommit, trackedStats, untrackedStats] = await Promise.all([
+		const [headCommit, trackedStats, untrackedStats, pairing] = await Promise.all([
 			getHeadCommit(gitRoot),
 			// Fails cleanly on repos with an unborn HEAD; line stats are best-effort.
 			getWorkingTreeLineStats(gitRoot).catch(() => new Map<string, LineStats>()),
 			getUntrackedLineStats(gitRoot, untracked).catch(() => new Map<string, LineStats>()),
+			// Cosmetic pairing only; never let it fail the refresh.
+			detectRenamePairs(gitStatus, renames, gitRoot, { isCancelled: isStale }).catch(() => ({
+				renames: new Map<string, string>(),
+				lineStats: new Map<string, LineStats>(),
+			})),
 		]);
 
-		if (token !== this.refreshToken || gitRoot !== this.gitRoot) {
+		if (isStale()) {
 			return;
 		}
 
+		const previousCaches = this.currentCaches();
+		const wasReady = this.ready;
 		this.cachedChangelists = changelists;
 		this.cachedStashData = stashData;
 		this.cachedGitStatus = gitStatus;
-		this.cachedRenames = renames;
+		this.cachedChanges = changes;
+		this.cachedChangesError = changesError;
+		this.cachedRenames = new Map([...renames, ...pairing.renames]);
 		this.cachedUnassigned = unassigned;
-		this.cachedLineStats = new Map([...trackedStats, ...untrackedStats]);
-		this.groupNodes = this.buildGroupNodes();
+		this.cachedLineStats = new Map([...trackedStats, ...untrackedStats, ...pairing.lineStats]);
+		this.syncBuiltinGit(gitStatus);
 
 		if (this.lastHeadCommit !== undefined && headCommit !== this.lastHeadCommit) {
-			this.headContentProvider.reloadOpenDocuments();
+			this.headContentProvider.reloadRepository(this.gitRoot);
 		}
 		this.lastHeadCommit = headCommit;
+		this.syncIndexDocuments();
 
 		this.warnMissingFiles(changelists, gitStatus);
+		this.ready = true;
+		this.applySnapshot(previousCaches, wasReady);
+	}
 
-		const previousSelection = this.selectedGroup;
-		const resolvedSelection = this.resolveSelection(this.selectedGroup);
-		const selectionChanged = !sameGroupRef(previousSelection, resolvedSelection);
-		if (selectionChanged) {
-			this.selectedGroup = resolvedSelection;
-			this.rememberGroup(this.gitRoot, resolvedSelection);
+	private currentCaches(): WorkspaceCaches {
+		return {
+			gitStatus: this.cachedGitStatus,
+			changes: this.cachedChanges,
+			changesError: this.cachedChangesError,
+			changelists: this.cachedChangelists,
+			stashData: this.cachedStashData,
+			renames: this.cachedRenames,
+			unassigned: this.cachedUnassigned,
+			lineStats: this.cachedLineStats,
+		};
+	}
+
+	/** Tells open index diffs to reload only when the index file itself moved. */
+	private syncIndexDocuments(): void {
+		const stamp = this.readIndexStamp();
+		if (this.lastIndexStamp !== undefined && stamp !== this.lastIndexStamp) {
+			this.indexContentProvider.reloadRepository(this.gitRoot);
 		}
+		this.lastIndexStamp = stamp;
+	}
 
-		this._onDidChangeData.fire();
-		if (selectionChanged) {
-			this._onDidChangeSelection.fire(resolvedSelection);
+	private readIndexStamp(): string | undefined {
+		try {
+			const stat = fs.statSync(path.join(this.gitDir, 'index'));
+			return `${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`;
+		} catch {
+			return undefined;
+		}
+	}
+
+	private applySnapshot(previous: WorkspaceCaches, wasReady: boolean): void {
+		const previousCount = previous.gitStatus.size;
+		const previousChangelistCount =
+			Object.keys(previous.changelists).length + Object.keys(previous.stashData).length;
+		const counts = compareWorkspaceCaches(previous, this.currentCaches());
+		const summaryChanged = !wasReady ||
+			previousCount !== this.cachedGitStatus.size ||
+			previousChangelistCount !== this.getChangelistCount();
+		const change: WorkspaceDataChange = {
+			repoSummaryChanged: summaryChanged,
+			listDataChanged: counts.listDataChanged,
+			filesDataChanged: counts.filesDataChanged,
+			changesDataChanged: counts.changesDataChanged,
+		};
+		if (
+			change.repoSummaryChanged ||
+			change.listDataChanged ||
+			change.filesDataChanged ||
+			change.changesDataChanged
+		) {
+			this._onDidChangeData.fire(change);
 		}
 	}
 
@@ -357,57 +448,63 @@ export class ChangelistWorkspace implements vscode.Disposable {
 		}
 	}
 
-	private buildGroupNodes(): ChangelistGroupNode[] {
-		const changelists = Object.keys(this.cachedChangelists)
-			.map((name): ChangelistRowNode => ({ type: 'changelist', name }));
-		const activeNodes: ChangelistGroupNode[] = this.isPrefixGroupingEnabled()
-			? this.groupActiveChangelists(changelists)
-			: changelists;
-		const stashedNodes: ChangelistEntryNode[] = Object.entries(this.cachedStashData)
-			.map(([name, metadata]) => ({ type: 'stashedChangelist', name, metadata }));
-
-		const nodes: ChangelistGroupNode[] = [...activeNodes, ...stashedNodes];
-		if (this.cachedUnassigned.length > 0) {
-			nodes.push({ type: 'unassignedSection' });
+	/**
+	 * The file letters next to names in our views are drawn by the builtin Git
+	 * extension's decoration model, not by us. Its watcher can miss deletions
+	 * made by external processes (agents, CLI) and then keeps stale `M`
+	 * decorations for minutes, while the `git cl` CLI reads fresh status and
+	 * stays correct. When our own snapshot changes, nudge that model so the
+	 * letters cannot drift from the CLI output.
+	 */
+	private syncBuiltinGit(gitStatus: GitStatusMap): void {
+		const signature = [...gitStatus.entries()]
+			.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+			.map(([filePath, status]) => `${filePath}\u0000${status}`)
+			.join('\u0001');
+		if (this.lastGitStatusSignature !== undefined && signature !== this.lastGitStatusSignature) {
+			void this.nudgeBuiltinGit();
 		}
-		return nodes;
+		this.lastGitStatusSignature = signature;
 	}
 
-	/** Groups lead the list so they read as blocks, with the flat rows kept beneath them. */
-	private groupActiveChangelists(changelists: readonly ChangelistRowNode[]): ChangelistGroupNode[] {
-		const groups: ChangelistGroupNode[] = [];
-		const flat: ChangelistGroupNode[] = [];
-		for (const grouping of groupBySharedPrefix(changelists, node => node.name)) {
-			if (grouping.type === 'group') {
-				groups.push(this.asPrefixGroup(grouping));
+	/**
+	 * Refresh through the repository instance only: the `git.refresh` command
+	 * falls back to a repository QuickPick when it cannot resolve its argument,
+	 * which hijacks the user's current selection. A repo the builtin has not
+	 * opened draws no decorations, so there is nothing to heal anyway.
+	 */
+	private async nudgeBuiltinGit(): Promise<void> {
+		const gitRoot = this.gitRoot;
+		const startedAt = Date.now();
+		const repository = await getBuiltinGitRepository(gitRoot);
+		if (!repository) {
+			this.logDiagnostic(`Builtin Git has no repository for ${gitRoot}; skipped refresh.`);
+			return;
+		}
+		try {
+			await repository.status();
+			this.logDiagnostic(`Refreshed builtin Git for ${gitRoot} in ${Date.now() - startedAt}ms.`);
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : String(err);
+			this.logDiagnostic(`Builtin Git refresh failed for ${gitRoot}: ${msg}`);
+		}
+	}
+
+	private orderedChangelistNames(): string[] {
+		const names = Object.keys(this.cachedChangelists);
+		if (!this.isPrefixGroupingEnabled()) {
+			return names;
+		}
+		const groups: string[] = [];
+		const flat: string[] = [];
+		for (const node of groupBySharedPrefix(names, name => name)) {
+			if (node.type === 'group') {
+				groups.push(...flattenGroupNames(node.children));
 			} else {
-				flat.push(grouping.item);
+				flat.push(node.item);
 			}
 		}
 		return [...groups, ...flat];
-	}
-
-	private asPrefixGroup(group: PrefixGroupNode<ChangelistRowNode>): ChangelistPrefixGroupNode {
-		return {
-			type: 'prefixGroup',
-			prefix: group.prefix,
-			members: group.children.map(child =>
-				child.type === 'group'
-					? this.asPrefixGroup(child)
-					: { ...child.item, prefix: group.prefix }
-			),
-		};
-	}
-
-	private resolveSelection(current: GroupRef | undefined): GroupRef | undefined {
-		const entries = this.getEntries();
-		if (entries.length === 0) {
-			return undefined;
-		}
-		if (current && entries.some(node => sameGroupRef(groupRefOf(node), current))) {
-			return current;
-		}
-		return groupRefOf(entries[0]);
 	}
 
 	private warnMissingFiles(changelists: Record<string, string[]>, gitStatus: GitStatusMap): void {
@@ -434,35 +531,42 @@ export class ChangelistWorkspace implements vscode.Disposable {
 		this.lastWarnedMissingFiles = currentMissingFiles;
 	}
 
-	private setupGlobalListeners(): void {
-		this.updateViewModeContext();
+	private setupDocumentListeners(): void {
 		this.disposables.push(
-			vscode.workspace.onDidChangeConfiguration(e => {
-				if (e.affectsConfiguration('git-cl.groupChangelists')) {
-					this.groupNodes = this.buildGroupNodes();
+			vscode.workspace.onDidSaveTextDocument(document => {
+				if (this.ownsPath(document.uri.fsPath)) {
+					this.debouncedRefresh();
 				}
-				if (
-					e.affectsConfiguration('git-cl.viewMode') ||
-					e.affectsConfiguration('git-cl.groupChangelists') ||
-					e.affectsConfiguration('scm.compactFolders')
-				) {
-					this.updateViewModeContext();
-					this._onDidChangeData.fire();
-				}
-			}),
-			vscode.workspace.onDidSaveTextDocument(() => this.debouncedRefresh())
+			})
 		);
 	}
 
-	private setupRepoWatchers(): void {
-		for (const watcher of this.repoWatchers) {
-			watcher.dispose();
-		}
-		this.repoWatchers = [];
-		const gitDir = this.gitCommonDir;
+	private ownsPath(fsPath: string): boolean {
+		const relative = path.relative(this.gitRoot, fsPath);
+		return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+	}
 
-		const patterns = ['cl.json', 'cl-stashes.json', 'index', 'HEAD', 'logs/HEAD'];
-		for (const file of patterns) {
+	private setupRepoWatchers(): void {
+		this.watchGitDir(this.gitCommonDir, ['cl.json', 'cl-stashes.json']);
+		// A linked worktree keeps its own index and HEAD outside the common dir;
+		// watching the common dir there would miss every staged change in this checkout.
+		this.watchGitDir(this.gitDir, ['index', 'HEAD', 'logs/HEAD']);
+
+		// External tools rewrite and delete files without touching the index, so
+		// the per-file watchers above never fire for those. Watch the whole tree
+		// as well so the status snapshot — and [syncBuiltinGit]'s nudge of the
+		// borrowed decorations — react before they drift visibly stale.
+		const treeWatcher = vscode.workspace.createFileSystemWatcher(
+			new vscode.RelativePattern(vscode.Uri.file(this.gitRoot), '**')
+		);
+		treeWatcher.onDidChange(() => this.debouncedRefresh());
+		treeWatcher.onDidCreate(() => this.debouncedRefresh());
+		treeWatcher.onDidDelete(() => this.debouncedRefresh());
+		this.repoWatchers.push(treeWatcher);
+	}
+
+	private watchGitDir(gitDir: string, files: readonly string[]): void {
+		for (const file of files) {
 			const watcher = vscode.workspace.createFileSystemWatcher(
 				new vscode.RelativePattern(vscode.Uri.file(gitDir), file)
 			);
@@ -471,10 +575,6 @@ export class ChangelistWorkspace implements vscode.Disposable {
 			watcher.onDidDelete(() => this.debouncedRefresh());
 			this.repoWatchers.push(watcher);
 		}
-	}
-
-	private updateViewModeContext(): void {
-		vscode.commands.executeCommand('setContext', VIEW_MODE_CONTEXT_KEY, this.getViewMode());
 	}
 
 	private debouncedRefresh(): void {
@@ -489,27 +589,10 @@ export class ChangelistWorkspace implements vscode.Disposable {
 		}, 300);
 	}
 
-	private loadRememberedGroup(gitRoot: string): GroupRef | undefined {
-		const raw = this.context.workspaceState.get<string>(SELECTED_GROUP_KEY_PREFIX + gitRoot);
-		if (!raw) {
-			return undefined;
-		}
-		if (raw === 'unassigned') {
-			return { type: 'unassigned' };
-		}
-		if (raw.startsWith('cl:')) {
-			return { type: 'changelist', name: raw.slice(3) };
-		}
-		if (raw.startsWith('stash:')) {
-			return { type: 'stash', name: raw.slice(6) };
-		}
-		return undefined;
-	}
+}
 
-	private rememberGroup(gitRoot: string, group: GroupRef | undefined): void {
-		void this.context.workspaceState.update(
-			SELECTED_GROUP_KEY_PREFIX + gitRoot,
-			group ? groupRefKey(group) : undefined
-		);
-	}
+function flattenGroupNames(nodes: readonly PrefixGroupingNode<string>[]): string[] {
+	return nodes.flatMap(node =>
+		node.type === 'group' ? flattenGroupNames(node.children) : [node.item]
+	);
 }

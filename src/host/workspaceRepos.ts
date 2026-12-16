@@ -1,11 +1,13 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { getGitCommonDir, getGitRoot } from '../core/gitUtils';
+import { getGitCommonDir, getGitDir, getGitRoot } from '../core/gitUtils';
 
 export interface RepoRef {
 	root: string;
 	/** Where `cl.json` lives; differs from `root/.git` inside a worktree. */
 	commonDir: string;
+	/** Per-worktree git dir holding this checkout's `index` and `HEAD`. */
+	gitDir: string;
 	/** Short name for the switcher, disambiguated when two repositories share a folder name. */
 	label: string;
 }
@@ -36,7 +38,12 @@ export async function detectRepos(): Promise<RepoRef[]> {
 	const repos: RepoRef[] = [];
 	for (const root of roots) {
 		try {
-			repos.push({ root, commonDir: await getGitCommonDir(root), label: '' });
+			repos.push({
+				root,
+				commonDir: await getGitCommonDir(root),
+				gitDir: await getGitDir(root),
+				label: '',
+			});
 		} catch {
 			// A folder that stopped being a repository between the scan and now.
 		}

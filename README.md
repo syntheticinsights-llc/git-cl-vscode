@@ -4,10 +4,14 @@ Manage [git-cl](https://github.com/BHFock/git-cl) changelists directly in VS Cod
 
 ## Features
 
-- **Dual-pane Changelists view** — Dedicated view container with a **Changelists** list paired with a **Files** tree for the selected group; changelists that share a name prefix can fold into collapsible groups. Lives in the bottom Panel by default (side-by-side: changelists on the left, files on the right), and can be dragged into the Primary or Secondary Side Bar where VS Code automatically stacks them top-to-bottom.
-- **Drag and drop across views** — Drag files or folders from the **Files** view onto any changelist (or **Unassigned**) in the **Changelists** view to reassign them.
+- **Repository-focused Changelists view** — Dedicated view container with a **Changelists** list paired with a **Files** tree for the selected group; changelists that share a name prefix can fold into collapsible groups. Lives in the bottom Panel by default (side-by-side: changelists on the left, files on the right), and can be dragged into the Primary or Secondary Side Bar where VS Code automatically stacks them top-to-bottom.
+- **Repository navigation and favorites** — When the workspace contains more than one repository, a native **Repositories** column joins the left side. A repository with changelists shows its changelist count (the same basis as the Changelists badge, including hidden changelists and excluding Unassigned and prefix headers); a repository with no changelists but changed files shows its changed-file count; a clean repository shows only its name. Row order layers favorites first, then repositories with changelists, then repositories with only changed files, then clean repositories, sorting each layer by repository name so count changes never reshuffle a layer. Hovering a row shows the repository name, full changelist and changed-file counts, and root path. Click a row to make it active; the star action adds or removes a favorite, which stays visible and persists by repository root. Favoriting only reorders the navigation column and never changes the current changelist or files view. Single-repository workspaces show Changelists, Files, and Changes without the Repositories column, and the Repositories view can be collapsed, resized, or hidden with VS Code's own view controls.
+- **Changes view (real index)** — A native **Changes** column sits to the right of Files and follows the active repository rather than the selected changelist. It shows the repository's real index, not a changelist subset: **Staged Changes** (expanded by default) lists HEAD→index changes and **Changes** (collapsed by default) lists index→working-tree changes, each with a file count and per-file status. A partially staged file appears in both sections with a diff on each side. Rows show enough of the path to tell same-named files apart; use the **−** button on a staged file to unstage it, the **−** button on the Staged Changes header to unstage the whole repository index without touching the working tree or changelist assignments, or the **+** button on an unstaged file to stage it. Click a file to open its Staged or Unstaged diff, and use the refresh button in the view title to reload. Per-repository expansion state is remembered. Conflicted files are marked as conflicts, open their working copy instead of a diff, and do not offer stage/unstage actions; unstaged and staged entries keep git's own rename pairing so actions never touch unrelated files.
+- **Commit from an editor** — The **✨** button in the Changes view title opens a native VS Code editor for the active repository's commit message. An existing draft for that repository is restored first; otherwise Copilot generates a message from the staged diff through VS Code's public Language Model API (`vscode.lm`, vendor `copilot`), reading only staged changes and never reading or writing the built-in Source Control message box. If Copilot is unavailable, denied, or fails, the editor still opens for manual entry and explains why. Messages can span multiple lines, and the staged files are listed below as `#` comments that do not become part of the commit message; `#` lines in your own message are kept. Edits auto-save as a draft per repository; closing, reloading, or moving the editor never commits. Only the editor title ✓ or `Cmd+Enter` (`Ctrl+Enter` on other platforms) commits the real staged index with normal Git hooks, without adding anything. A commit proceeds only when the staged file list shown in the editor matches the real staged index; if they differ — including content changes to the same paths — the file list is refreshed and you press ✓ or `Cmd+Enter` again once it matches. Commits are refused for an empty message, no staged changes, unresolved conflicts, or an in-progress merge/rebase/cherry-pick/revert/bisect.
+- **Per-repository memory** — The **Changelists** column shows only the active repository's changelists and remembers its selected changelist and expanded or collapsed groups independently for every repository; reloading restores the active repository and its selection. Empty repositories can still be selected and favorited without borrowing another repository's changelists.
+- **Drag and drop across views** — Drag files or folders from the **Files** view onto any changelist (or **Unassigned**) in the **Changelists** view to reassign them within the same repository.
 - **Add files from anywhere** — Right-click files in the built-in Git Changes section or in **Unassigned** to assign them to a changelist.
-- **Stage, commit, diff, revert per changelist** — Inline buttons on each changelist row let you copy, stage, unstage, commit, hide/show, or disband with one click.
+- **Stage, diff, revert per changelist** — Changelist rows keep inline copy and hide/show buttons, with staging, unstaging, disbanding, and other operations on right-click. The **Files** title shows staging progress and offers **+** / **−** for the selected changelist, while each file row shows only the applicable **+** and/or **−** actions for its unstaged, staged, or partially staged state; **×** still removes the file from its changelist, and clicking the file or right-clicking **Open Diff** opens its diff.
 - **Hide & show changelists** — Temporarily take a changelist's changes off disk (a git stash, or all of them at once) and bring them back later.
 - **Branch from changelist** — Create a new branch containing only the files in a specific changelist.
 - **Auto-refresh** — Updates automatically when `cl.json` changes on disk (e.g. from the CLI tool) or when git status changes.
@@ -34,7 +38,23 @@ pnpm install
 
 ## Usage
 
-Open a workspace that contains a `.git` directory. The extension activates automatically and adds a **Changelists** container to the bottom Panel (drag its tab into either Side Bar anytime if you prefer vertical stacking).
+Open a workspace that contains a `.git` directory. The extension activates automatically and adds a **Changelists** container to the bottom Panel (drag its tab into either Side Bar anytime if you prefer vertical stacking). When the workspace contains more than one repository, the bottom Panel shows four columns from left to right: **Repositories**, **Changelists** for the active repository, **Files** for the selected changelist, and **Changes** for the active repository's real index. Click a repository row to switch repositories; use the star action on the row to add or remove a favorite, which moves the row into the favorites group at the top without changing what you are viewing. Repositories with changelists lead over those with only changed files, which lead over clean repositories; each layer is ordered by repository name, and each row shows its priority count above or just its name when clean. Hover a row for the repository name, complete changelist and changed-file counts, and root path. The active repository and each repository's selected changelist, collapsed groups, and Changes section expansion are remembered across reloads. With a single repository the Repositories column is hidden automatically, leaving Changelists, Files, and Changes.
+
+### Changes view
+
+The **Changes** column always shows what the active repository's index will really commit, regardless of which changelist is selected. **Staged Changes** compares HEAD with the index and **Changes** compares the index with the working tree, including untracked files. Staging or unstaging a changelist, editing files externally, or using the per-file **+**/**−** buttons updates the view from the existing refresh cycle. The **−** button on the **Staged Changes** header unstages every staged entry in that repository using path-scoped resets while leaving working-tree files and changelist assignments as they are. Conflicted entries are marked `conflict` and open the working file for resolution; they do not offer stage/unstage buttons. Every stage or unstage action in the view, including per-file **+**/**−** and the header **−**, refuses while unresolved conflicts or an in-progress merge/rebase/cherry-pick/revert/bisect is present so merge state is not damaged. The view title's refresh button reloads the active repository; the **✨** button opens the repository's commit message editor.
+
+#### Commit message editor
+
+The commit editor is bound to the repository that was active when you opened it, so switching repositories or refreshing views never retargets a commit. It uses an in-memory native VS Code document, not a webview or modal form. Drafts are stored per repository and restored before Copilot is asked to generate a message. The generated message only sees the staged diff; binary files appear as Git's normal binary notice rather than contents, and the diff is truncated if very large. Copilot access and model availability are controlled by VS Code; the editor never touches the built-in Source Control commit box or its draft.
+
+Closing the editor with the tab **×**, closing the window, moving the tab, or reloading VS Code does not commit. Reloading discards stale in-memory editor tabs, while the saved draft is restored the next time you click **✨**; a successful commit closes every split copy of that editor document. Commit explicitly with the **✓** button in the editor title (bound to that editor's resource) or `Cmd+Enter` (`Ctrl+Enter` on Windows/Linux), which only applies while the focused editor is a commit message editor. The commit runs `git commit` on the existing index, so hooks run normally and nothing is added. The staged file list is generated from the real staged index when the editor opens, including when restoring a draft. If the staged index changes (paths or file contents) while editing, the comment list updates and the editor warns you; pressing ✓ or `Cmd+Enter` again commits once the list matches the real index. A commit is also refused if the editor was closed, the message changed before the commit completed, or the trailing marker and file comment list were removed or altered (line ending normalization and trailing newlines are allowed), so comment lines cannot leak into the commit message. Failures (for example a rejected hook) leave the editor open so you can keep editing and retry.
+
+### Files view staging
+
+The **Files** title reports the selected changelist's staging progress, such as `3 of 8 staged`; partially staged files are counted separately as `1 partial` and never count as fully staged. Line stats and the repository label stay alongside it, and the file count is not repeated. The title's **+** and **−** buttons appear only when the selected changelist has unstaged or staged content and operate on the whole changelist.
+
+File rows expose only their applicable staging actions: **+** when the row has unstaged changes, **−** when all its changes are staged, both **+** and **−** when it is partially staged, and neither when it has no changes. The **×** inline button still removes the file from its changelist; there is no inline diff button, so click the file or use right-click **Open Diff**. Conflicted rows offer no staging actions. Staging a row stages all of its remaining changes, and unstaging a row reverts only that row's staged changes; both use literal path-scoped Git commands that handle Git renames, merged rename pairs, special filenames, untracked files, partial staging, and repositories with no HEAD, without touching other files, changelists, or the working tree. Operations are refused with an explanation during an in-progress merge/rebase/cherry-pick/revert/bisect or while unresolved conflicts exist. Hidden changelists and **Unassigned** have no whole-changelist staging; the **+** on **Unassigned** still adds files to a changelist.
 
 ### Adding files to a changelist
 
@@ -46,23 +66,26 @@ You'll be prompted to pick an existing changelist or create a new one. Files can
 
 ### Changelist operations
 
-Each changelist row has inline action buttons:
+Each active changelist row keeps two inline buttons:
 
 | Button | Action |
 |--------|--------|
 | **copy** | Copy the changelist name or a review prompt for it |
-| **+** | Stage all tracked files in the changelist |
-| **-** | Unstage all staged files in the changelist |
-| **checkmark** | Commit the changelist (prompts for message) |
-| **eye** | Hide the changelist's changes from disk (stashed); click the closed eye to show them again |
-| **ungroup** | Disband the changelist (files return to Unassigned, changes are kept) |
+| **eye** | Hide the changelist's changes from disk (stashed); hidden rows keep the closed-eye button to show them again |
 
-Additional operations are available via right-click on the changelist row or the Command Palette:
+Right-click a changelist row (or the hidden row) for the remaining operations:
 
+- **Stage Changelist** / **Unstage Changelist** — Stage every unstaged change in the changelist, or unstage only its staged changes. This shares its semantics with the **Files** title **+** / **−** buttons and leaves the working tree and other changelists untouched. Hidden changelists and **Unassigned** do not offer these actions.
+- **Disband Changelist** — Disband the changelist (files return to Unassigned, changes are kept). Disbanding a hidden changelist shows its changes again first.
 - **Prune Unchanged Files** — Drop files that no longer have git changes from the changelist.
 - **Diff Changelist** — Open diff tabs for every file in the changelist.
+- **Copy from Changelist…** — Copy the changelist name or review prompt.
 - **Checkout (Revert) Changelist** — Discard all changes, reverting files to HEAD.
 - **Branch from Changelist** — Create a new branch with only this changelist's files.
+
+Commits use the unified **Changes** view entry: the title **✨** button and commit message editor.
+
+The Changelists view title actions — **Prune Unchanged Files in All Changelists**, **Disband All Changelists**, **Stash All Changelists**, **Unstash All Changelists**, and **Edit Review Prompt Template** — act only on the active repository shown in that column.
 
 ### Hidden changelists
 
@@ -80,23 +103,23 @@ All commands are available via the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+
 
 | Command | Description |
 |---------|-------------|
-| `git-cl: Switch Repository` | Switch which detected repository the views display |
 | `git-cl: Add to Changelist` | Add files to a changelist |
 | `git-cl: Remove from Changelist` | Remove files from their changelist |
 | `git-cl: Disband Changelist` | Disband a changelist, keeping its changes |
-| `git-cl: Disband All Changelists` | Disband all changelists, keeping their changes |
+| `git-cl: Disband All Changelists` | Disband all changelists in the active repository, keeping their changes |
 | `git-cl: Prune Unchanged Files` | Remove unchanged files from a changelist |
-| `git-cl: Stage Changelist` | Stage tracked files in a changelist |
-| `git-cl: Unstage Changelist` | Unstage files in a changelist |
-| `git-cl: Commit Changelist` | Commit a changelist with a message |
+| `git-cl: Prune Unchanged Files in All Changelists` | Remove unchanged files from every changelist in the active repository |
+| `git-cl: Stage Changelist` | Stage unstaged changes in the selected or clicked changelist |
+| `git-cl: Unstage Changelist` | Unstage staged changes in the selected or clicked changelist |
 | `git-cl: Diff Changelist` | Open diffs for all files in a changelist |
 | `git-cl: Checkout (Revert) Changelist` | Revert files to HEAD |
 | `git-cl: Show Changelist Status` | Show formatted status in the output panel |
-| `git-cl: Stash All Changelists` | Stash all active changelists |
-| `git-cl: Unstash All Changelists` | Restore all stashed changelists |
+| `git-cl: Stash All Changelists` | Stash all active changelists in the active repository |
+| `git-cl: Unstash All Changelists` | Restore all stashed changelists in the active repository |
 | `git-cl: Branch from Changelist` | Create a new branch from a changelist |
 | `git-cl: Copy from Changelist…` | Copy changelist name or review prompt |
-| `git-cl: Edit Review Prompt Template` | Open or create the review prompt template |
+| `git-cl: Edit Review Prompt Template` | Open or create the active repository's review prompt template |
+| `git-cl: Refresh Changes` | Reload the Changes view for the active repository |
 
 ## Requirements
 

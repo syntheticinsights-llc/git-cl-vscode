@@ -1,19 +1,24 @@
 import * as vscode from 'vscode';
 import { openWorkingTreeDiff } from '../host/workingTreeDiff';
 import { ChangelistWorkspace } from '../views/changelistWorkspace';
-import { pickChangelist, resolveFilePathFromArg, resolveFilePaths, resolveFilePathsFromChangelists } from './commandArgs';
+import { ChangelistWorkspaces } from '../views/changelistWorkspaces';
+import {
+	pickChangelist,
+	pickWorkspace,
+	resolveFilePathFromArg,
+	resolveFilePaths,
+	resolveFilePathsFromChangelists,
+	treeNodeRepoRootFromArgs,
+} from './commandArgs';
 
-export function registerFileCommands(
-	workspace: ChangelistWorkspace,
-	ensureRepoForUri?: (uri: vscode.Uri) => Promise<void>
-): vscode.Disposable[] {
+export function registerFileCommands(workspaces: ChangelistWorkspaces): vscode.Disposable[] {
 	return [
 		vscode.commands.registerCommand(
 			'git-cl.addToChangelist',
 			async (...args: unknown[]) => {
-				const resourceUri = firstResourceUri(args);
-				if (resourceUri && ensureRepoForUri) {
-					await ensureRepoForUri(resourceUri);
+				const workspace = await resolveAddWorkspace(workspaces, args);
+				if (!workspace) {
+					return;
 				}
 				const gitRoot = workspace.getGitRoot();
 				const filePaths = await resolveFilePaths(gitRoot, args);
@@ -32,8 +37,14 @@ export function registerFileCommands(
 		vscode.commands.registerCommand(
 			'git-cl.removeFromChangelist',
 			async (...args: unknown[]) => {
-				const gitRoot = workspace.getGitRoot();
-				const filePaths = await resolveFilePathsFromChangelists(gitRoot, workspace, args);
+				const repoRoot = treeNodeRepoRootFromArgs(args);
+				const workspace = repoRoot
+					? workspaces.getWorkspace(repoRoot)
+					: await pickWorkspace(workspaces, 'Select repository to remove files from');
+				if (!workspace) {
+					return;
+				}
+				const filePaths = await resolveFilePathsFromChangelists(workspace, args);
 				if (!filePaths || filePaths.length === 0) {
 					return;
 				}
@@ -49,6 +60,11 @@ export function registerFileCommands(
 		vscode.commands.registerCommand(
 			'git-cl.openFileDiff',
 			async (...args: unknown[]) => {
+				const repoRoot = treeNodeRepoRootFromArgs(args);
+				const workspace = repoRoot ? workspaces.getWorkspace(repoRoot) : undefined;
+				if (!workspace) {
+					return;
+				}
 				const gitRoot = workspace.getGitRoot();
 				const filePath = resolveFilePathFromArg(gitRoot, args[0]);
 				if (!filePath) {
@@ -67,6 +83,22 @@ export function registerFileCommands(
 			}
 		),
 	];
+}
+
+/** Resolves the repository owning the file(s) being added, or prompts when invoked from the palette. */
+async function resolveAddWorkspace(
+	workspaces: ChangelistWorkspaces,
+	args: unknown[]
+): Promise<ChangelistWorkspace | undefined> {
+	const resourceUri = firstResourceUri(args);
+	if (resourceUri) {
+		return workspaces.resolveWorkspaceForPath(resourceUri.fsPath);
+	}
+	const repoRoot = treeNodeRepoRootFromArgs(args);
+	if (repoRoot) {
+		return workspaces.getWorkspace(repoRoot);
+	}
+	return pickWorkspace(workspaces, 'Select repository to add files from');
 }
 
 function firstResourceUri(args: unknown[]): vscode.Uri | undefined {

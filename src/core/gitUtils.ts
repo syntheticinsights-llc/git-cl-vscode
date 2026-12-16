@@ -1,6 +1,7 @@
 import { execFile } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
+import { ChangesSnapshot, parsePorcelainChanges } from './changeStatus';
 
 /** Result of parsing git status --porcelain output */
 export type GitStatusMap = Map<string, string>;
@@ -20,7 +21,7 @@ export interface DiffOptions {
  * Execute a git command using execFile (no shell) for safety.
  * All commands run with cwd set to the given directory.
  */
-function execGit(args: string[], cwd: string): Promise<string> {
+function execGitIn(args: string[], cwd: string): Promise<string> {
 	return new Promise((resolve, reject) => {
 		execFile('git', args, { cwd, maxBuffer: 10 * 1024 * 1024 }, (error, stdout, stderr) => {
 			if (error) {
@@ -33,12 +34,40 @@ function execGit(args: string[], cwd: string): Promise<string> {
 	});
 }
 
+/** Runs git in [gitRoot] and returns its trimmed-free stdout. */
+export function runGit(gitRoot: string, args: readonly string[]): Promise<string> {
+	return execGitIn([...args], gitRoot);
+}
+
+/**
+ * Returns the operation name when git is mid merge, rebase, cherry-pick,
+ * revert, or bisect, and undefined otherwise.
+ */
+export async function detectSpecialGitState(gitRoot: string): Promise<string | undefined> {
+	const gitDir = await getGitDir(gitRoot);
+	const checks: readonly [string, string][] = [
+		['MERGE_HEAD', 'merge'],
+		['CHERRY_PICK_HEAD', 'cherry-pick'],
+		['REVERT_HEAD', 'revert'],
+		['BISECT_LOG', 'bisect'],
+		['rebase-merge', 'rebase'],
+		['rebase-apply', 'rebase'],
+		['sequencer/todo', 'cherry-pick/revert sequence'],
+	];
+	for (const [entry, operation] of checks) {
+		if (fs.existsSync(path.join(gitDir, entry))) {
+			return operation;
+		}
+	}
+	return undefined;
+}
+
 /**
  * Returns the absolute path to the repository root.
  * Runs `git rev-parse --show-toplevel` from the given directory.
  */
 export async function getGitRoot(cwd: string): Promise<string> {
-	const output = await execGit(['rev-parse', '--show-toplevel'], cwd);
+	const output = await execGitIn(['rev-parse', '--show-toplevel'], cwd);
 	return output.trim();
 }
 
@@ -48,9 +77,19 @@ export async function getGitRoot(cwd: string): Promise<string> {
  * the main repository's `.git` directory (where cl.json lives).
  */
 export async function getGitCommonDir(cwd: string): Promise<string> {
-	const output = await execGit(['rev-parse', '--git-common-dir'], cwd);
+	const output = await execGitIn(['rev-parse', '--git-common-dir'], cwd);
 	const result = output.trim();
 	// --git-common-dir may return a relative path; resolve it
+	return path.resolve(cwd, result);
+}
+
+/**
+ * Returns the per-worktree git directory (where `index` and `HEAD` live).
+ * In a linked worktree this is `<commonDir>/worktrees/<name>`, not the common dir.
+ */
+export async function getGitDir(cwd: string): Promise<string> {
+	const output = await execGitIn(['rev-parse', '--git-dir'], cwd);
+	const result = output.trim();
 	return path.resolve(cwd, result);
 }
 
@@ -59,6 +98,8 @@ export interface GitStatusSnapshot {
 	status: GitStatusMap;
 	/** New path → original path for every rename git detected. */
 	renames: Map<string, string>;
+	/** Raw staged and unstaged entries, preserving git's own rename pairing per side. */
+	changes: ChangesSnapshot;
 }
 
 function renameSideCode(code: string, renamedCode: 'A' | 'D'): string {
@@ -94,7 +135,7 @@ export function parsePorcelainStatus(output: string): GitStatusSnapshot {
 			renames.set(filePath, origin);
 		}
 	}
-	return { status, renames };
+	return { status, renames, changes: parsePorcelainChanges(output) };
 }
 
 export interface GitStatusOptions {
@@ -107,7 +148,7 @@ export async function getGitStatusSnapshot(gitRoot: string, { untrackedFiles = '
 	// Without it every status write fires the index watcher, which schedules another
 	// status, and the extension ends up repainting itself in a loop.
 	return parsePorcelainStatus(
-		await execGit(['--no-optional-locks', 'status', '--porcelain', '-z', `--untracked-files=${untrackedFiles}`], gitRoot)
+		await execGitIn(['--no-optional-locks', 'status', '--porcelain', '-z', `--untracked-files=${untrackedFiles}`], gitRoot)
 	);
 }
 
@@ -134,7 +175,7 @@ export async function getWorkingTreeLineStats(
 	const stats = new Map<string, { additions: number; deletions: number }>();
 	// --no-optional-locks prevents `git diff HEAD` from refreshing the index and
 	// re-triggering the `.git/index` watcher in ChangelistWorkspace.
-	const output = await execGit(['--no-optional-locks', 'diff', '--numstat', '-z', 'HEAD'], gitRoot);
+	const output = await execGitIn(['--no-optional-locks', 'diff', '--numstat', '-z', 'HEAD'], gitRoot);
 	const fields = output.split('\0');
 	for (let index = 0; index < fields.length; index++) {
 		const field = fields[index];
@@ -176,7 +217,7 @@ export async function gitAdd(files: string[], gitRoot: string): Promise<void> {
 	if (files.length === 0) {
 		return;
 	}
-	await execGit(['add', '--', ...files], gitRoot);
+	await execGitIn(['add', '--', ...files], gitRoot);
 }
 
 /**
@@ -186,7 +227,7 @@ export async function gitReset(files: string[], gitRoot: string): Promise<void> 
 	if (files.length === 0) {
 		return;
 	}
-	await execGit(['reset', 'HEAD', '--', ...files], gitRoot);
+	await execGitIn(['reset', 'HEAD', '--', ...files], gitRoot);
 }
 
 /**
@@ -196,7 +237,7 @@ export async function gitCheckout(files: string[], gitRoot: string): Promise<voi
 	if (files.length === 0) {
 		return;
 	}
-	await execGit(['checkout', 'HEAD', '--', ...files], gitRoot);
+	await execGitIn(['checkout', 'HEAD', '--', ...files], gitRoot);
 }
 
 /**
@@ -208,7 +249,7 @@ export async function getHeadFiles(files: readonly string[], gitRoot: string): P
 		return new Set();
 	}
 	try {
-		const output = await execGit(['--no-optional-locks', 'ls-tree', '-r', '--name-only', '-z', 'HEAD', '--', ...files], gitRoot);
+		const output = await execGitIn(['--no-optional-locks', 'ls-tree', '-r', '--name-only', '-z', 'HEAD', '--', ...files], gitRoot);
 		return new Set(output.split('\0').filter(Boolean));
 	} catch {
 		return new Set();
@@ -223,7 +264,7 @@ export async function gitRemoveFromIndex(files: readonly string[], gitRoot: stri
 	if (files.length === 0) {
 		return;
 	}
-	await execGit(['rm', '--cached', '-f', '--ignore-unmatch', '--', ...files], gitRoot);
+	await execGitIn(['rm', '--cached', '-f', '--ignore-unmatch', '--', ...files], gitRoot);
 }
 
 /**
@@ -268,7 +309,7 @@ export async function gitCommit(files: string[], message: string, gitRoot: strin
 	// Stage the files first
 	await gitAdd(files, gitRoot);
 	// Commit only the staged files
-	await execGit(['commit', '-m', message], gitRoot);
+	await execGitIn(['commit', '-m', message], gitRoot);
 }
 
 /**
@@ -283,7 +324,7 @@ export async function gitDiff(files: string[], gitRoot: string, options?: DiffOp
 	if (files.length > 0) {
 		args.push('--', ...files);
 	}
-	return execGit(args, gitRoot);
+	return execGitIn(args, gitRoot);
 }
 
 /**
@@ -299,21 +340,21 @@ export async function gitStashPush(message: string, gitRoot: string, files?: str
 	if (files && files.length > 0) {
 		args.push('--', ...files);
 	}
-	await execGit(args, gitRoot);
+	await execGitIn(args, gitRoot);
 }
 
 /**
  * Drops a specific stash reference (e.g., "stash@{0}").
  */
 export async function gitStashDrop(ref: string, gitRoot: string): Promise<void> {
-	await execGit(['stash', 'drop', ref], gitRoot);
+	await execGitIn(['stash', 'drop', ref], gitRoot);
 }
 
 /**
  * Pops a specific stash reference (e.g., "stash@{0}").
  */
 export async function gitStashPop(ref: string, gitRoot: string): Promise<void> {
-	await execGit(['stash', 'pop', ref], gitRoot);
+	await execGitIn(['stash', 'pop', ref], gitRoot);
 }
 
 /**
@@ -322,7 +363,7 @@ export async function gitStashPop(ref: string, gitRoot: string): Promise<void> {
 export async function gitStashList(gitRoot: string): Promise<StashEntry[]> {
 	let output: string;
 	try {
-		output = await execGit(['stash', 'list'], gitRoot);
+		output = await execGitIn(['stash', 'list'], gitRoot);
 	} catch {
 		return [];
 	}
@@ -348,7 +389,7 @@ export async function gitStashList(gitRoot: string): Promise<StashEntry[]> {
  */
 export async function getCurrentBranch(gitRoot: string): Promise<string | null> {
 	try {
-		const output = await execGit(['symbolic-ref', '--short', 'HEAD'], gitRoot);
+		const output = await execGitIn(['symbolic-ref', '--short', 'HEAD'], gitRoot);
 		return output.trim() || null;
 	} catch {
 		// Detached HEAD state
@@ -361,7 +402,7 @@ export async function getCurrentBranch(gitRoot: string): Promise<string | null> 
  */
 export async function getHeadCommit(gitRoot: string): Promise<string | null> {
 	try {
-		return (await execGit(['rev-parse', 'HEAD'], gitRoot)).trim();
+		return (await execGitIn(['rev-parse', 'HEAD'], gitRoot)).trim();
 	} catch {
 		return null;
 	}
@@ -376,7 +417,7 @@ export async function gitCheckoutBranch(name: string, gitRoot: string, base?: st
 	if (base) {
 		args.push(base);
 	}
-	await execGit(args, gitRoot);
+	await execGitIn(args, gitRoot);
 }
 
 /**
@@ -384,7 +425,7 @@ export async function gitCheckoutBranch(name: string, gitRoot: string, base?: st
  */
 export async function gitBranchExists(name: string, gitRoot: string): Promise<boolean> {
 	try {
-		await execGit(['rev-parse', '--verify', `refs/heads/${name}`], gitRoot);
+		await execGitIn(['rev-parse', '--verify', `refs/heads/${name}`], gitRoot);
 		return true;
 	} catch {
 		return false;
@@ -395,5 +436,5 @@ export async function gitBranchExists(name: string, gitRoot: string): Promise<bo
  * Switches to an existing branch.
  */
 export async function gitCheckoutExistingBranch(name: string, gitRoot: string): Promise<void> {
-	await execGit(['checkout', name], gitRoot);
+	await execGitIn(['checkout', name], gitRoot);
 }

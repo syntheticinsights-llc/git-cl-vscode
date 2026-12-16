@@ -3,7 +3,14 @@ import * as path from 'path';
 import { getGitStatus } from '../core/gitUtils';
 import { validateChangelistName } from '../core/changelistStore';
 import { ChangelistWorkspace } from '../views/changelistWorkspace';
+import { ChangelistWorkspaces } from '../views/changelistWorkspaces';
 import { expandFolderNodes, nodeFilePaths, TreeNode } from '../views/treeNodes';
+
+/** A changelist name together with the repository that owns it. */
+export interface ChangelistTarget {
+	workspace: ChangelistWorkspace;
+	name: string;
+}
 
 /**
  * Resolve a single file path from a command argument.
@@ -112,13 +119,13 @@ export async function resolveFilePaths(
 
 /**
  * Resolve file paths for removal: from context menu args or prompt the user
- * to pick files from existing changelists (command palette).
+ * to pick files from the given repository's existing changelists (command palette).
  */
 export async function resolveFilePathsFromChangelists(
-	gitRoot: string,
-	scmProvider: ChangelistWorkspace,
+	workspace: ChangelistWorkspace,
 	args: unknown[]
 ): Promise<string[] | undefined> {
+	const gitRoot = workspace.getGitRoot();
 	// Context menu with multi-select: second arg is the array of selected items
 	if (args.length >= 2 && Array.isArray(args[1])) {
 		const items = args[1] as unknown[];
@@ -137,7 +144,7 @@ export async function resolveFilePathsFromChangelists(
 	}
 
 	// Command palette — show file picker from all changelists
-	const store = scmProvider.getChangelistStore();
+	const store = workspace.getChangelistStore();
 	store.load();
 	const changelists = store.getAll();
 
@@ -169,12 +176,13 @@ export async function resolveFilePathsFromChangelists(
 }
 
 /**
- * Show a QuickPick to select an existing changelist or create a new one.
+ * Show a QuickPick to select an existing changelist or create a new one
+ * within one repository.
  */
 export async function pickChangelist(
-	scmProvider: ChangelistWorkspace
+	workspace: ChangelistWorkspace
 ): Promise<string | undefined> {
-	const store = scmProvider.getChangelistStore();
+	const store = workspace.getChangelistStore();
 	store.load();
 	const existingNames = store.getNames();
 
@@ -207,99 +215,157 @@ export async function pickChangelist(
 	return picked.label;
 }
 
-/**
- * Resolve changelist name from context menu args (tree node click).
- * Returns the name or undefined if not invoked from a changelist node.
- */
-export function resolveChangelistName(
-	args: unknown[]
-): string | undefined {
-	if (args.length < 1 || !args[0]) {
-		return undefined;
+/** Repository chosen from a tree node argument, if the click came from one of our views. */
+export function treeNodeRepoRootFromArgs(args: unknown[]): string | undefined {
+	const candidates = args.length >= 2 && Array.isArray(args[1]) ? [args[0], ...args[1]] : [args[0]];
+	for (const item of candidates) {
+		if (item && typeof item === 'object' && 'repoRoot' in item) {
+			const repoRoot = (item as { repoRoot?: unknown }).repoRoot;
+			if (typeof repoRoot === 'string') {
+				return repoRoot;
+			}
+		}
 	}
-
-	const node = args[0] as TreeNode;
-	if (typeof node === 'object' && node !== null && 'type' in node && node.type === 'changelist') {
-		return node.name;
-	}
-
 	return undefined;
 }
 
-/**
- * Show QuickPick to select a changelist for a given action (command palette flow).
- */
-export async function pickChangelistForAction(
-	scmProvider: ChangelistWorkspace,
-	action: string
-): Promise<string | undefined> {
-	const store = scmProvider.getChangelistStore();
-	store.load();
-	const names = store.getNames();
+/** Prompts for a repository when several are open; skips the prompt for a single repo. */
+export async function pickWorkspace(
+	workspaces: ChangelistWorkspaces,
+	placeHolder: string
+): Promise<ChangelistWorkspace | undefined> {
+	const repos = workspaces.getRepos();
+	if (repos.length === 0) {
+		return undefined;
+	}
+	if (repos.length === 1) {
+		return workspaces.getWorkspace(repos[0].root);
+	}
+	interface RepoPickItem extends vscode.QuickPickItem {
+		root: string;
+	}
+	const picked = await vscode.window.showQuickPick<RepoPickItem>(
+		repos.map(repo => ({
+			label: repo.label,
+			detail: repo.root,
+			root: repo.root,
+		})),
+		{ placeHolder }
+	);
+	return picked ? workspaces.getWorkspace(picked.root) : undefined;
+}
 
-	if (names.length === 0) {
+/** Resolves an active changelist node clicked in the Changelists view. */
+export function changelistTargetFromArg(
+	workspaces: ChangelistWorkspaces,
+	args: unknown[]
+): ChangelistTarget | undefined {
+	return targetFromNode(workspaces, args, ['changelist']);
+}
+
+/** Resolves a hidden (stashed) changelist node clicked in the Changelists view. */
+export function stashTargetFromArg(
+	workspaces: ChangelistWorkspaces,
+	args: unknown[]
+): ChangelistTarget | undefined {
+	return targetFromNode(workspaces, args, ['stashedChangelist']);
+}
+
+/** Resolves either an active or a hidden changelist node clicked in the list. */
+export function changelistOrStashTargetFromArg(
+	workspaces: ChangelistWorkspaces,
+	args: unknown[]
+): ChangelistTarget | undefined {
+	return targetFromNode(workspaces, args, ['changelist', 'stashedChangelist']);
+}
+
+function targetFromNode(
+	workspaces: ChangelistWorkspaces,
+	args: unknown[],
+	types: readonly string[]
+): ChangelistTarget | undefined {
+	const node = args[0] as TreeNode | undefined;
+	if (!node || typeof node !== 'object' || !('type' in node) || !types.includes(node.type)) {
+		return undefined;
+	}
+	const repoRoot = (node as { repoRoot?: string }).repoRoot;
+	const name = (node as { name?: string }).name;
+	if (!repoRoot || !name) {
+		return undefined;
+	}
+	const workspace = workspaces.getWorkspace(repoRoot);
+	return workspace ? { workspace, name } : undefined;
+}
+
+/** Lets the user pick any active changelist across all open repositories. */
+export async function pickChangelistTarget(
+	workspaces: ChangelistWorkspaces,
+	action: string
+): Promise<ChangelistTarget | undefined> {
+	interface TargetPickItem extends vscode.QuickPickItem {
+		target: ChangelistTarget;
+	}
+	const multi = workspaces.isMultiRepo();
+	const items: TargetPickItem[] = [];
+	for (const workspace of workspaces.getWorkspaces()) {
+		const store = workspace.getChangelistStore();
+		store.load();
+		const repoLabel = workspaces.getRepoLabel(workspace.getGitRoot());
+		for (const name of store.getNames()) {
+			const count = store.getFiles(name).length;
+			items.push({
+				label: name,
+				description: multi ? `${repoLabel} · ${count} file(s)` : `${count} file(s)`,
+				target: { workspace, name },
+			});
+		}
+	}
+
+	if (items.length === 0) {
 		vscode.window.showInformationMessage(`git-cl: No changelists to ${action}.`);
 		return undefined;
 	}
 
-	const items: vscode.QuickPickItem[] = names.map(name => ({
-		label: name,
-		description: `${store.getFiles(name).length} file(s)`,
-	}));
-
 	const picked = await vscode.window.showQuickPick(items, {
 		placeHolder: `Select a changelist to ${action}`,
 	});
-
-	return picked?.label;
+	return picked?.target;
 }
 
-/**
- * Resolve stash changelist name from context menu args (tree node click).
- * Returns the name or undefined if not invoked from a stashed changelist node.
- */
-export function resolveStashName(args: unknown[]): string | undefined {
-	if (args.length < 1 || !args[0]) {
-		return undefined;
-	}
-
-	const node = args[0] as TreeNode;
-	if (typeof node === 'object' && node !== null && 'type' in node && node.type === 'stashedChangelist') {
-		return node.name;
-	}
-
-	return undefined;
-}
-
-/**
- * Show QuickPick to select a stashed changelist for an action (command palette flow).
- */
-export async function pickStashedChangelistForAction(
-	scmProvider: ChangelistWorkspace,
+/** Lets the user pick any hidden changelist across all open repositories. */
+export async function pickStashedChangelistTarget(
+	workspaces: ChangelistWorkspaces,
 	action: string
-): Promise<string | undefined> {
-	const stashStore = scmProvider.getStashStore();
-	stashStore.load();
-	const names = stashStore.getNames();
+): Promise<ChangelistTarget | undefined> {
+	interface TargetPickItem extends vscode.QuickPickItem {
+		target: ChangelistTarget;
+	}
+	const multi = workspaces.isMultiRepo();
+	const items: TargetPickItem[] = [];
+	for (const workspace of workspaces.getWorkspaces()) {
+		const stashStore = workspace.getStashStore();
+		stashStore.load();
+		const repoLabel = workspaces.getRepoLabel(workspace.getGitRoot());
+		for (const name of stashStore.getNames()) {
+			const meta = stashStore.getStash(name);
+			const date = meta ? new Date(meta.timestamp).toLocaleString() : '';
+			const branch = meta?.source_branch ?? '';
+			const summary = `${meta?.files.length ?? 0} file(s) — from ${branch}, ${date}`;
+			items.push({
+				label: name,
+				description: multi ? `${repoLabel} · ${summary}` : summary,
+				target: { workspace, name },
+			});
+		}
+	}
 
-	if (names.length === 0) {
+	if (items.length === 0) {
 		vscode.window.showInformationMessage(`git-cl: No stashed changelists to ${action}.`);
 		return undefined;
 	}
 
-	const items: vscode.QuickPickItem[] = names.map(name => {
-		const meta = stashStore.getStash(name);
-		const date = meta ? new Date(meta.timestamp).toLocaleString() : '';
-		const branch = meta?.source_branch ?? '';
-		return {
-			label: name,
-			description: `${meta?.files.length ?? 0} file(s) — from ${branch}, ${date}`,
-		};
-	});
-
 	const picked = await vscode.window.showQuickPick(items, {
 		placeHolder: `Select a stashed changelist to ${action}`,
 	});
-
-	return picked?.label;
+	return picked?.target;
 }

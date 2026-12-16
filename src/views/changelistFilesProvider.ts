@@ -1,25 +1,25 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
-import { buildFileTree, dirname, FileTreeFolder } from '../core/fileTree';
+import { dirname } from '../core/fileTree';
+import { changelistFileContextValue, formatStagingProgress } from '../core/stagingState';
 import { ChangelistWorkspace } from './changelistWorkspace';
+import { ChangelistWorkspaces, WorkspaceDataEvent } from './changelistWorkspaces';
+import { FileViewCache } from './fileViewCache';
+import { TreeExpansionStore } from './treeExpansion';
 import {
 	ChangelistFileNode,
 	expandFolderNodes,
 	FILE_DRAG_MIME,
-	fileNodeFor,
+	fileNodeIdentity,
 	folderContextValue,
 	formatGroupDescription,
 	formatLineStats,
 	groupLabel,
-	GroupRef,
-	groupRefKey,
 	renameDescription,
 } from './treeNodes';
 
-const pathCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
-
 /**
- * Displays the files belonging to the currently selected group in [ChangelistWorkspace].
+ * Displays the files belonging to the currently selected group in its repository.
  * Files and folders can be dragged onto any group in [ChangelistListProvider].
  */
 export class ChangelistFilesProvider
@@ -31,95 +31,123 @@ export class ChangelistFilesProvider
 	private readonly _onDidChangeTreeData = new vscode.EventEmitter<ChangelistFileNode | undefined | void>();
 	readonly onDidChangeTreeData = this._onDidChangeTreeData.event;
 	private readonly subscriptions: vscode.Disposable[];
+	private readonly cache = new FileViewCache();
 
-	constructor(private readonly workspace: ChangelistWorkspace) {
+	constructor(
+		private readonly workspaces: ChangelistWorkspaces,
+		private readonly expansion: TreeExpansionStore
+	) {
 		this.subscriptions = [
-			workspace.onDidChangeData(() => this._onDidChangeTreeData.fire(undefined)),
-			workspace.onDidChangeSelection(() => this._onDidChangeTreeData.fire(undefined)),
+			workspaces.onDidChangeData(event => this.handleWorkspaceData(event)),
+			workspaces.onDidChangeSelection(() => this.refreshModel(true)),
 		];
+		this.refreshModel(false);
+	}
+
+	rememberExpansion(element: ChangelistFileNode, expanded: boolean): void {
+		if (element.type === 'folder') {
+			this.expansion.setExpanded(fileNodeIdentity(element), expanded);
+		}
 	}
 
 	/** Keeps the Files view header and empty-state message aligned with the active selection. */
 	syncViewChrome(treeView: vscode.TreeView<ChangelistFileNode>): void {
-		const selected = this.workspace.getSelectedGroup();
-		if (!selected) {
+		const selected = this.workspaces.getSelectedGroup();
+		const workspace = selected ? this.workspaces.getWorkspace(selected.repoRoot) : undefined;
+		if (!selected || !workspace) {
 			treeView.title = 'Files';
 			treeView.description = undefined;
 			treeView.message = 'No changes in this repository.';
+			this.syncTitleActions(false, false);
 			return;
 		}
-		const visibleCount = this.workspace.getVisibleFiles(selected).length;
-		const stats = this.workspace.getGroupLineStats(selected);
-		const suffix = selected.type === 'stash' ? 'hidden' : undefined;
+		const visibleCount = workspace.getVisibleFiles(selected).length;
+		const stats = workspace.getGroupLineStats(selected);
+		const summary = selected.type === 'stash'
+			? undefined
+			: workspace.getGroupStagingSummary(selected);
+		const detail = summary && visibleCount > 0
+			? [formatStagingProgress(summary), formatLineStats(stats)]
+				.filter((part): part is string => Boolean(part))
+				.join(' · ')
+			: formatGroupDescription(visibleCount, stats, selected.type === 'stash' ? 'hidden' : undefined);
+		const repoLabel = this.workspaces.isMultiRepo()
+			? this.workspaces.getRepoLabel(selected.repoRoot)
+			: undefined;
 		treeView.title = groupLabel(selected);
-		treeView.description = formatGroupDescription(visibleCount, stats, suffix);
+		treeView.description = [repoLabel, detail]
+			.filter((part): part is string => Boolean(part))
+			.join(' · ');
 		treeView.message = visibleCount === 0 ? 'This changelist has no files.' : undefined;
+		const activeSummary = selected.type === 'changelist' ? summary : undefined;
+		this.syncTitleActions(
+			activeSummary !== undefined && (activeSummary.unstaged > 0 || activeSummary.partial > 0),
+			activeSummary !== undefined && (activeSummary.staged > 0 || activeSummary.partial > 0)
+		);
+	}
+
+	private syncTitleActions(canStage: boolean, canUnstage: boolean): void {
+		void vscode.commands.executeCommand('setContext', 'git-cl:filesCanStage', canStage);
+		void vscode.commands.executeCommand('setContext', 'git-cl:filesCanUnstage', canUnstage);
 	}
 
 	getChildren(element?: ChangelistFileNode): ChangelistFileNode[] {
 		if (!element) {
-			const selected = this.workspace.getSelectedGroup();
-			if (!selected) {
-				return [];
-			}
-			const renames = this.workspace.getGroupRenames(selected);
-			const visible = this.workspace.getVisibleFiles(selected);
-			if (this.workspace.getViewMode() === 'list') {
-				return [...visible]
-					.sort((a, b) => pathCollator.compare(a, b))
-					.map(filePath => fileNodeFor(selected, filePath, renames.get(filePath)));
-			}
-			return this.folderChildNodes(selected, buildFileTree(visible, this.workspace.getCompactFolders()), renames);
+			return [...this.cache.getRootNodes()];
 		}
-
 		if (element.type === 'folder') {
-			return this.folderChildNodes(element.owner, element.folder, element.renames);
+			return [...this.cache.getChildren(element)];
 		}
 		return [];
 	}
 
 	getTreeItem(element: ChangelistFileNode): vscode.TreeItem {
-		const gitRoot = this.workspace.getGitRoot();
-		const repoPrefix = `${gitRoot}:`;
+		const repoRoot = element.repoRoot;
+		const workspace = this.workspaces.getWorkspace(repoRoot);
 
 		switch (element.type) {
 			case 'changelistFile': {
-				const uri = vscode.Uri.file(path.join(gitRoot, element.filePath));
+				const uri = vscode.Uri.file(path.join(repoRoot, element.filePath));
 				const item = new vscode.TreeItem(uri);
-				item.id = `${repoPrefix}cl:${element.changelistName}:${element.filePath}`;
-				item.contextValue = 'changelistFile';
-				item.description = this.fileDescription(element.filePath, element.renamedFrom, true);
+				item.id = fileNodeIdentity(element);
+				item.contextValue = changelistFileContextValue(
+					workspace?.getFileStagingState(element.filePath, element.renamedFrom) ?? 'none'
+				);
+				item.description = this.fileDescription(workspace, element.filePath, element.renamedFrom, true);
 				item.command = this.openDiffCommand(element);
 				item.resourceUri = uri;
-				this.applyFileDecorations(item, element.filePath, element.renamedFrom);
+				this.applyFileDecorations(item, workspace, element.filePath, element.renamedFrom);
 				return item;
 			}
 			case 'unassignedFile': {
-				const uri = vscode.Uri.file(path.join(gitRoot, element.filePath));
+				const uri = vscode.Uri.file(path.join(repoRoot, element.filePath));
 				const item = new vscode.TreeItem(uri);
-				item.id = `${repoPrefix}unassigned:${element.filePath}`;
+				item.id = fileNodeIdentity(element);
 				item.contextValue = 'unassignedFile';
-				item.description = this.fileDescription(element.filePath, element.renamedFrom, true);
+				item.description = this.fileDescription(workspace, element.filePath, element.renamedFrom, true);
 				item.command = this.openDiffCommand(element);
 				item.resourceUri = uri;
-				this.applyFileDecorations(item, element.filePath, element.renamedFrom);
+				this.applyFileDecorations(item, workspace, element.filePath, element.renamedFrom);
 				return item;
 			}
 			case 'stashedFile': {
-				const uri = vscode.Uri.file(path.join(gitRoot, element.filePath));
+				const uri = vscode.Uri.file(path.join(repoRoot, element.filePath));
 				const item = new vscode.TreeItem(uri);
-				item.id = `${repoPrefix}stash:${element.stashName}:${element.filePath}`;
+				item.id = fileNodeIdentity(element);
 				item.contextValue = 'stashedFile';
-				item.description = this.fileDescription(element.filePath, undefined, false);
+				item.description = this.fileDescription(workspace, element.filePath, undefined, false);
 				item.resourceUri = uri;
 				item.tooltip = `${element.filePath} [hidden]`;
 				return item;
 			}
 			case 'folder': {
-				const uri = vscode.Uri.file(path.join(gitRoot, element.folder.path));
-				const item = new vscode.TreeItem(uri, vscode.TreeItemCollapsibleState.Expanded);
+				const uri = vscode.Uri.file(path.join(repoRoot, element.folder.path));
+				const state = this.expansion.isCollapsed(fileNodeIdentity(element))
+					? vscode.TreeItemCollapsibleState.Collapsed
+					: vscode.TreeItemCollapsibleState.Expanded;
+				const item = new vscode.TreeItem(uri, state);
 				item.label = element.folder.label;
-				item.id = `${repoPrefix}${groupRefKey(element.owner)}:folder:${element.folder.path}`;
+				item.id = fileNodeIdentity(element);
 				item.contextValue = folderContextValue(element.owner);
 				item.iconPath = vscode.ThemeIcon.Folder;
 				item.tooltip = element.folder.path;
@@ -148,25 +176,39 @@ export class ChangelistFilesProvider
 		this._onDidChangeTreeData.dispose();
 	}
 
-	private folderChildNodes(
-		owner: GroupRef,
-		folder: FileTreeFolder,
-		renames: ReadonlyMap<string, string>
-	): ChangelistFileNode[] {
-		return [
-			...folder.folders.map(child => ({ type: 'folder' as const, owner, folder: child, renames })),
-			...folder.files.map(filePath => fileNodeFor(owner, filePath, renames.get(filePath))),
-		];
+	private handleWorkspaceData(event: WorkspaceDataEvent): void {
+		const selected = this.workspaces.getSelectedGroup();
+		if (!selected || event.repoRoot !== selected.repoRoot || !event.change.filesDataChanged) {
+			return;
+		}
+		this.refreshModel(true);
+	}
+
+	private refreshModel(notify: boolean): void {
+		const selected = this.workspaces.getSelectedGroup();
+		const workspace = selected ? this.workspaces.getWorkspace(selected.repoRoot) : undefined;
+		const plan = this.cache.refresh(selected, workspace, node => this.getTreeItem(node));
+		if (!notify) {
+			return;
+		}
+		if (plan.rootRefresh) {
+			this._onDidChangeTreeData.fire(undefined);
+			return;
+		}
+		for (const node of plan.nodes) {
+			this._onDidChangeTreeData.fire(node);
+		}
 	}
 
 	private fileDescription(
+		workspace: ChangelistWorkspace | undefined,
 		filePath: string,
 		renamedFrom: string | undefined,
 		includeStats: boolean
 	): string | undefined {
-		const folderHint = this.workspace.getViewMode() === 'list' ? dirname(filePath) : undefined;
+		const folderHint = workspace?.getViewMode() === 'list' ? dirname(filePath) : undefined;
 		const renameHint = renamedFrom ? renameDescription(filePath, renamedFrom) : undefined;
-		const statsHint = includeStats ? formatLineStats(this.workspace.getFileLineStats(filePath)) : undefined;
+		const statsHint = includeStats ? formatLineStats(workspace?.getFileLineStats(filePath)) : undefined;
 		const parts = [folderHint, renameHint, statsHint].filter((p): p is string => Boolean(p));
 		return parts.join(' · ') || undefined;
 	}
@@ -179,13 +221,18 @@ export class ChangelistFilesProvider
 		};
 	}
 
-	private applyFileDecorations(item: vscode.TreeItem, filePath: string, renamedFrom?: string): void {
-		if (this.workspace.isFileMissing(filePath)) {
+	private applyFileDecorations(
+		item: vscode.TreeItem,
+		workspace: ChangelistWorkspace | undefined,
+		filePath: string,
+		renamedFrom?: string
+	): void {
+		if (workspace?.isFileMissing(filePath)) {
 			item.tooltip = `${filePath} [missing from disk]`;
 			item.iconPath = new vscode.ThemeIcon('warning', new vscode.ThemeColor('problemsWarningIcon.foreground'));
 			return;
 		}
-		const status = this.workspace.getFileStatus(filePath) ?? '  ';
+		const status = workspace?.getFileStatus(filePath) ?? '  ';
 		item.tooltip = renamedFrom
 			? `${renamedFrom} → ${filePath} [renamed]`
 			: `${filePath} [${status.trim() || 'clean'}]`;

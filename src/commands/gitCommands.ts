@@ -1,111 +1,25 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
-import { commitChangelist, stageChangelist } from '../actions/changelistActions';
 import { getGitStatus, getHeadFiles, revertFilesToHead } from '../core/gitUtils';
-import { unstageFiles } from '../host/builtinGit';
-import { ChangelistWorkspace } from '../views/changelistWorkspace';
-import { pickChangelistForAction, resolveChangelistName } from './commandArgs';
+import { HEAD_SCHEME } from '../host/headContentProvider';
+import { ChangelistWorkspaces } from '../views/changelistWorkspaces';
+import {
+	changelistTargetFromArg,
+	pickChangelistTarget,
+} from './commandArgs';
 
-export function registerGitCommands(workspace: ChangelistWorkspace): vscode.Disposable[] {
+export function registerGitCommands(workspaces: ChangelistWorkspaces): vscode.Disposable[] {
 	return [
-		vscode.commands.registerCommand(
-			'git-cl.stageChangelist',
-			async (...args: unknown[]) => {
-				const gitRoot = workspace.getGitRoot();
-				const name = resolveChangelistName(args) ?? await pickChangelistForAction(workspace, 'stage');
-				if (!name) {
-					return;
-				}
-
-				const store = workspace.getChangelistStore();
-				store.load();
-				await stageChangelist({
-					gitRoot,
-					store,
-					onChanged: () => workspace.refresh(),
-				}, name);
-			}
-		),
-		vscode.commands.registerCommand(
-			'git-cl.unstageChangelist',
-			async (...args: unknown[]) => {
-				const gitRoot = workspace.getGitRoot();
-				const name = resolveChangelistName(args) ?? await pickChangelistForAction(workspace, 'unstage');
-				if (!name) {
-					return;
-				}
-
-				const store = workspace.getChangelistStore();
-				store.load();
-				const files = store.getFiles(name);
-				if (files.length === 0) {
-					vscode.window.showInformationMessage(`git-cl: Changelist "${name}" is empty.`);
-					return;
-				}
-
-				let gitStatusMap: Map<string, string>;
-				try {
-					gitStatusMap = await getGitStatus(gitRoot);
-				} catch {
-					vscode.window.showErrorMessage('git-cl: Failed to read git status.');
-					return;
-				}
-
-				const stagedFiles = files.filter(f => {
-					const status = gitStatusMap.get(f);
-					if (!status) {
-						return false;
-					}
-					const indexStatus = status[0];
-					return (indexStatus !== ' ' && indexStatus !== '?') || status === ' A';
-				});
-
-				if (stagedFiles.length === 0) {
-					vscode.window.showInformationMessage(
-						`git-cl: No staged files to unstage in changelist "${name}".`
-					);
-					return;
-				}
-
-				try {
-					await unstageFiles(stagedFiles, gitRoot);
-				} catch (e: unknown) {
-					const msg = e instanceof Error ? e.message : String(e);
-					vscode.window.showErrorMessage(`git-cl: Failed to unstage files: ${msg}`);
-					return;
-				}
-
-				await workspace.refresh();
-			}
-		),
-		vscode.commands.registerCommand(
-			'git-cl.commitChangelist',
-			async (...args: unknown[]) => {
-				const gitRoot = workspace.getGitRoot();
-				const name = resolveChangelistName(args) ?? await pickChangelistForAction(workspace, 'commit');
-				if (!name) {
-					return;
-				}
-				const store = workspace.getChangelistStore();
-				store.load();
-				await commitChangelist({
-					gitRoot,
-					store,
-					onChanged: async () => {
-						workspace.reloadHeadDocuments();
-						await workspace.refresh();
-					},
-				}, name);
-			}
-		),
 		vscode.commands.registerCommand(
 			'git-cl.diffChangelist',
 			async (...args: unknown[]) => {
-				const gitRoot = workspace.getGitRoot();
-				const name = resolveChangelistName(args) ?? await pickChangelistForAction(workspace, 'diff');
-				if (!name) {
+				const target = changelistTargetFromArg(workspaces, args) ??
+					await pickChangelistTarget(workspaces, 'diff');
+				if (!target) {
 					return;
 				}
+				const { workspace, name } = target;
+				const gitRoot = workspace.getGitRoot();
 
 				const store = workspace.getChangelistStore();
 				store.load();
@@ -137,7 +51,7 @@ export function registerGitCommands(workspace: ChangelistWorkspace): vscode.Disp
 						});
 					} else if (isDeleted) {
 						const headUri = vscode.Uri.from({
-							scheme: 'git-cl-head',
+							scheme: HEAD_SCHEME,
 							path: `/${filePath}`,
 							query: encodeURIComponent(gitRoot),
 						});
@@ -146,7 +60,7 @@ export function registerGitCommands(workspace: ChangelistWorkspace): vscode.Disp
 						});
 					} else if (status) {
 						const headUri = vscode.Uri.from({
-							scheme: 'git-cl-head',
+							scheme: HEAD_SCHEME,
 							path: `/${filePath}`,
 							query: encodeURIComponent(gitRoot),
 						});
@@ -171,11 +85,13 @@ export function registerGitCommands(workspace: ChangelistWorkspace): vscode.Disp
 		vscode.commands.registerCommand(
 			'git-cl.checkoutChangelist',
 			async (...args: unknown[]) => {
-				const gitRoot = workspace.getGitRoot();
-				const name = resolveChangelistName(args) ?? await pickChangelistForAction(workspace, 'revert');
-				if (!name) {
+				const target = changelistTargetFromArg(workspaces, args) ??
+					await pickChangelistTarget(workspaces, 'revert');
+				if (!target) {
 					return;
 				}
+				const { workspace, name } = target;
+				const gitRoot = workspace.getGitRoot();
 
 				const store = workspace.getChangelistStore();
 				store.load();

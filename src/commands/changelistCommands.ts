@@ -4,101 +4,104 @@ import { renderReviewPrompt } from '../core/reviewPrompt';
 import { editReviewTemplate, readReviewTemplate } from '../actions/reviewTemplate';
 import { unstashSingleChangelist } from '../actions/stashActions';
 import { ChangelistWorkspace } from '../views/changelistWorkspace';
-import { pickChangelistForAction, resolveChangelistName, resolveStashName } from './commandArgs';
+import { ChangelistWorkspaces } from '../views/changelistWorkspaces';
+import {
+	changelistOrStashTargetFromArg,
+	changelistTargetFromArg,
+	pickChangelistTarget,
+} from './commandArgs';
 
-export function registerChangelistCommands(scmProvider: ChangelistWorkspace): vscode.Disposable[] {
+export function registerChangelistCommands(workspaces: ChangelistWorkspaces): vscode.Disposable[] {
 	return [
 		vscode.commands.registerCommand(
 			'git-cl.deleteChangelist',
 			async (...args: unknown[]) => {
-				const name = resolveChangelistName(args) ?? resolveStashName(args) ?? await pickChangelistForAction(scmProvider, 'disband');
-				if (name) {
-					await disbandChangelistWithConfirmation(scmProvider, scmProvider.getGitRoot(), name);
+				const target = changelistOrStashTargetFromArg(workspaces, args) ??
+					await pickChangelistTarget(workspaces, 'disband');
+				if (target) {
+					await disbandChangelistWithConfirmation(
+						target.workspace,
+						target.workspace.getGitRoot(),
+						target.name
+					);
 				}
 			}
 		),
 		vscode.commands.registerCommand(
 			'git-cl.deleteAllChangelists',
 			async () => {
-				const gitRoot = scmProvider.getGitRoot();
-				const store = scmProvider.getChangelistStore();
-				store.load();
-				const stashStore = scmProvider.getStashStore();
-				stashStore.load();
-				const names = store.getNames();
-				const hiddenNames = stashStore.getNames();
-
-				if (names.length + hiddenNames.length === 0) {
-					vscode.window.showInformationMessage('git-cl: No changelists to disband.');
-					return;
+				const workspace = workspaces.getActiveWorkspace();
+				if (workspace) {
+					await disbandAllChangelists(workspace);
 				}
-
-				const totalFiles = names.reduce((sum, name) => sum + store.getFiles(name).length, 0) +
-					hiddenNames.reduce((sum, name) => sum + (stashStore.getStash(name)?.files.length ?? 0), 0);
-				const hiddenNote = hiddenNames.length > 0 ? ' Hidden changes will be shown again first.' : '';
-
-				const message = totalFiles > 0
-					? `Disband all ${names.length + hiddenNames.length} changelist(s)? ${totalFiles} file(s) will be moved to Unassigned.${hiddenNote}`
-					: `Disband all ${names.length} empty changelist(s)?`;
-
-				const answer = await vscode.window.showWarningMessage(
-					message,
-					{ modal: true },
-					'Disband All'
-				);
-
-				if (answer !== 'Disband All') {
-					return;
-				}
-
-				for (const name of hiddenNames) {
-					await unstashSingleChangelist(scmProvider, name, gitRoot, false);
-				}
-
-				try {
-					await store.update(s => s.deleteAll());
-				} catch (e: unknown) {
-					const msg = e instanceof Error ? e.message : String(e);
-					vscode.window.showErrorMessage(`git-cl: ${msg}`);
-					return;
-				}
-
-				await scmProvider.refresh();
 			}
 		),
 		vscode.commands.registerCommand('git-cl.pruneChangelist', async (...args: unknown[]) => {
-			const name = resolveChangelistName(args) ?? await pickChangelistForAction(scmProvider, 'prune');
-			if (name) {
-				await pruneChangelists(scmProvider, scmProvider.getGitRoot(), [name]);
+			const target = changelistTargetFromArg(workspaces, args) ??
+				await pickChangelistTarget(workspaces, 'prune');
+			if (!target) {
+				return;
+			}
+			const prunedCount = await pruneWorkspace(target.workspace, [target.name]);
+			if (prunedCount === undefined) {
+				return;
+			}
+			if (prunedCount === 0) {
+				vscode.window.showInformationMessage('git-cl: No unchanged files to prune.');
+			} else {
+				vscode.window.showInformationMessage(`git-cl: Pruned ${prunedCount} unchanged file(s).`);
 			}
 		}),
 		vscode.commands.registerCommand('git-cl.pruneAllChangelists', async () => {
-			await pruneChangelists(scmProvider, scmProvider.getGitRoot());
-		}),
-		vscode.commands.registerCommand('git-cl.copyFromChangelist', async (...args: unknown[]) => {
-			const name = resolveChangelistName(args) ?? await pickChangelistForAction(scmProvider, 'copy from');
-			if (name) {
-				await pickAndCopyFromChangelist(scmProvider, scmProvider.getGitRoot(), name);
+			const workspace = workspaces.getActiveWorkspace();
+			if (!workspace) {
+				return;
+			}
+			const prunedTotal = await pruneWorkspace(workspace);
+			if (prunedTotal === undefined) {
+				return;
+			}
+			if (prunedTotal === 0) {
+				vscode.window.showInformationMessage('git-cl: No unchanged files to prune.');
+			} else {
+				vscode.window.showInformationMessage(`git-cl: Pruned ${prunedTotal} unchanged file(s).`);
 			}
 		}),
-		vscode.commands.registerCommand('git-cl.editReviewTemplate', () => editReviewTemplate(scmProvider.getGitRoot())),
+		vscode.commands.registerCommand('git-cl.copyFromChangelist', async (...args: unknown[]) => {
+			const target = changelistTargetFromArg(workspaces, args) ??
+				await pickChangelistTarget(workspaces, 'copy from');
+			if (target) {
+				await pickAndCopyFromChangelist(
+					target.workspace,
+					target.workspace.getGitRoot(),
+					target.name
+				);
+			}
+		}),
+		vscode.commands.registerCommand('git-cl.editReviewTemplate', async () => {
+			const workspace = workspaces.getActiveWorkspace();
+			if (workspace) {
+				await editReviewTemplate(workspace.getGitRoot());
+			}
+		}),
 	];
 }
 
-async function pruneChangelists(
-	scmProvider: ChangelistWorkspace,
-	gitRoot: string,
+/** Returns the number of pruned files, or undefined when git status could not be read. */
+async function pruneWorkspace(
+	workspace: ChangelistWorkspace,
 	names?: string[]
-): Promise<void> {
+): Promise<number | undefined> {
+	const gitRoot = workspace.getGitRoot();
 	let gitStatusMap: Map<string, string>;
 	try {
 		gitStatusMap = await getGitStatus(gitRoot);
 	} catch {
 		vscode.window.showErrorMessage('git-cl: Failed to read git status.');
-		return;
+		return undefined;
 	}
 
-	const prunedCount = await scmProvider.getChangelistStore().update(store => {
+	const prunedCount = await workspace.getChangelistStore().update(store => {
 		const unchanged = store.findUnchangedFiles(gitStatusMap, names);
 		let count = 0;
 		for (const [name, files] of unchanged) {
@@ -108,23 +111,64 @@ async function pruneChangelists(
 		return count;
 	});
 
-	if (prunedCount === 0) {
-		vscode.window.showInformationMessage('git-cl: No unchanged files to prune.');
+	if (prunedCount > 0) {
+		await workspace.refresh();
+	}
+	return prunedCount;
+}
+
+async function disbandAllChangelists(workspace: ChangelistWorkspace): Promise<void> {
+	const store = workspace.getChangelistStore();
+	store.load();
+	const stashStore = workspace.getStashStore();
+	stashStore.load();
+	const names = store.getNames();
+	const hiddenNames = stashStore.getNames();
+	const totalNames = names.length + hiddenNames.length;
+	if (totalNames === 0) {
+		vscode.window.showInformationMessage('git-cl: No changelists to disband.');
 		return;
 	}
 
-	await scmProvider.refresh();
-	vscode.window.showInformationMessage(`git-cl: Pruned ${prunedCount} unchanged file(s).`);
+	const totalFiles = names.reduce((sum, name) => sum + store.getFiles(name).length, 0) +
+		hiddenNames.reduce((sum, name) => sum + (stashStore.getStash(name)?.files.length ?? 0), 0);
+	const hiddenNote = hiddenNames.length > 0 ? ' Hidden changes will be shown again first.' : '';
+	const message = totalFiles > 0
+		? `Disband all ${totalNames} changelist(s)? ${totalFiles} file(s) will be moved to Unassigned.${hiddenNote}`
+		: `Disband all ${names.length} empty changelist(s)?`;
+
+	const answer = await vscode.window.showWarningMessage(
+		message,
+		{ modal: true },
+		'Disband All'
+	);
+
+	if (answer !== 'Disband All') {
+		return;
+	}
+
+	const gitRoot = workspace.getGitRoot();
+	for (const name of hiddenNames) {
+		await unstashSingleChangelist(workspace, name, gitRoot, false);
+	}
+	try {
+		await store.update(s => s.deleteAll());
+	} catch (e: unknown) {
+		const msg = e instanceof Error ? e.message : String(e);
+		vscode.window.showErrorMessage(`git-cl: ${msg}`);
+		return;
+	}
+	await workspace.refresh();
 }
 
 /** Lets the user pick what to copy from a changelist: its name or a review prompt for it. */
 async function pickAndCopyFromChangelist(
-	scmProvider: ChangelistWorkspace,
+	workspace: ChangelistWorkspace,
 	gitRoot: string,
 	name: string
 ): Promise<void> {
 	const reviewPrompt = (): string => {
-		const store = scmProvider.getChangelistStore();
+		const store = workspace.getChangelistStore();
 		store.load();
 		return renderReviewPrompt(readReviewTemplate(gitRoot), { changelist: name, files: store.getFiles(name) });
 	};
@@ -147,13 +191,13 @@ async function pickAndCopyFromChangelist(
  * Unassigned with their changes kept. Hidden changes are shown again first.
  */
 async function disbandChangelistWithConfirmation(
-	scmProvider: ChangelistWorkspace,
+	workspace: ChangelistWorkspace,
 	gitRoot: string,
 	name: string
 ): Promise<void> {
-	const store = scmProvider.getChangelistStore();
+	const store = workspace.getChangelistStore();
 	store.load();
-	const stashStore = scmProvider.getStashStore();
+	const stashStore = workspace.getStashStore();
 	stashStore.load();
 	const hiddenFiles = stashStore.getStash(name)?.files;
 	const files = hiddenFiles ?? store.getFiles(name);
@@ -173,7 +217,7 @@ async function disbandChangelistWithConfirmation(
 		return;
 	}
 
-	if (hiddenFiles && !await unstashSingleChangelist(scmProvider, name, gitRoot, false)) {
+	if (hiddenFiles && !await unstashSingleChangelist(workspace, name, gitRoot, false)) {
 		return;
 	}
 
@@ -185,5 +229,5 @@ async function disbandChangelistWithConfirmation(
 		return;
 	}
 
-	await scmProvider.refresh();
+	await workspace.refresh();
 }

@@ -5,6 +5,7 @@ import { gitAdd, gitReset } from '../core/gitUtils';
 interface BuiltinGitRepository {
 	add(paths: string[]): Promise<void>;
 	revert(paths: string[]): Promise<void>;
+	status(): Promise<void>;
 }
 
 interface BuiltinGitApi {
@@ -16,12 +17,16 @@ interface BuiltinGitExtension {
 }
 
 /**
- * VS Code's Git extension only notices index changes made by other processes after
- * a debounced, throttled refresh (1s debounce plus a 5s cool-down after each status),
- * so the Source Control view lags behind CLI writes. Running the operation through
- * its API refreshes that view as soon as the operation completes.
+ * Resolves the builtin Git extension's repository for [gitRoot]; undefined when
+ * the extension is disabled or has not opened the repository.
+ *
+ * Going through this API (rather than the CLI) also makes the Source Control
+ * view react immediately: the builtin extension only notices index changes made
+ * by other processes after a debounced, throttled refresh (1s debounce plus a
+ * 5s cool-down after each status), so stage/unstage through its API keep that
+ * view current as soon as the operation completes.
  */
-async function getBuiltinGitRepository(gitRoot: string): Promise<BuiltinGitRepository | undefined> {
+export async function getBuiltinGitRepository(gitRoot: string): Promise<BuiltinGitRepository | undefined> {
 	try {
 		const extension = vscode.extensions.getExtension<BuiltinGitExtension>('vscode.git');
 		if (!extension) {

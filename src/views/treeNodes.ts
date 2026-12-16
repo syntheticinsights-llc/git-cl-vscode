@@ -8,13 +8,14 @@ export const FILE_DRAG_MIME = 'application/vnd.code.tree.git-cl.files';
 
 /** Identifies which group of files is selected or owns a folder/file node. */
 export type GroupRef =
-	| { type: 'changelist'; name: string }
-	| { type: 'unassigned' }
-	| { type: 'stash'; name: string };
+	| { repoRoot: string; type: 'changelist'; name: string }
+	| { repoRoot: string; type: 'unassigned' }
+	| { repoRoot: string; type: 'stash'; name: string };
 
 /** A visible changelist row; `prefix` is the nearest header it sits under, if any. */
 export interface ChangelistRowNode {
 	type: 'changelist';
+	repoRoot: string;
 	name: string;
 	prefix?: string;
 }
@@ -22,30 +23,33 @@ export interface ChangelistRowNode {
 /** A changelist row, a hidden changelist row, or the Unassigned row. */
 export type ChangelistEntryNode =
 	| ChangelistRowNode
-	| { type: 'stashedChangelist'; name: string; metadata: StashMetadata }
-	| { type: 'unassignedSection' };
+	| { type: 'stashedChangelist'; repoRoot: string; name: string; metadata: StashMetadata }
+	| { type: 'unassignedSection'; repoRoot: string };
 
 /** Collapsible header folding changelists that share a name prefix; headers may nest. */
 export interface ChangelistPrefixGroupNode {
 	type: 'prefixGroup';
+	repoRoot: string;
 	prefix: string;
 	members: readonly ChangelistGroupNode[];
 }
 
-/** Root-level entries rendered in the Changelists view. */
+/** Entries rendered inside one repository (flat, or folded into prefix groups). */
 export type ChangelistGroupNode = ChangelistEntryNode | ChangelistPrefixGroupNode;
 
 /** File and folder entries rendered in the Files view for the selected group. */
 export type ChangelistFileNode =
-	| { type: 'changelistFile'; filePath: string; changelistName: string; renamedFrom?: string }
-	| { type: 'unassignedFile'; filePath: string; renamedFrom?: string }
-	| { type: 'stashedFile'; filePath: string; stashName: string }
-	| { type: 'folder'; owner: GroupRef; folder: FileTreeFolder; renames: ReadonlyMap<string, string> };
+	| { type: 'changelistFile'; repoRoot: string; filePath: string; changelistName: string; renamedFrom?: string }
+	| { type: 'unassignedFile'; repoRoot: string; filePath: string; renamedFrom?: string }
+	| { type: 'stashedFile'; repoRoot: string; filePath: string; stashName: string }
+	| { type: 'folder'; repoRoot: string; owner: GroupRef; folder: FileTreeFolder; renames: ReadonlyMap<string, string> };
 
 export type TreeNode = ChangelistGroupNode | ChangelistFileNode;
 
-export function isEntryNode(node: ChangelistGroupNode): node is ChangelistEntryNode {
-	return node.type !== 'prefixGroup';
+export function isEntryNode(node: TreeNode): node is ChangelistEntryNode {
+	return node.type === 'changelist' ||
+		node.type === 'stashedChangelist' ||
+		node.type === 'unassignedSection';
 }
 
 /** Entries a node stands for: itself, or every changelist beneath a prefix group. */
@@ -55,26 +59,22 @@ export function entriesOf(node: ChangelistGroupNode): readonly ChangelistEntryNo
 
 export function groupRefOf(node: ChangelistEntryNode): GroupRef {
 	switch (node.type) {
-		case 'changelist': return { type: 'changelist', name: node.name };
-		case 'stashedChangelist': return { type: 'stash', name: node.name };
-		case 'unassignedSection': return { type: 'unassigned' };
+		case 'changelist': return { repoRoot: node.repoRoot, type: 'changelist', name: node.name };
+		case 'stashedChangelist': return { repoRoot: node.repoRoot, type: 'stash', name: node.name };
+		case 'unassignedSection': return { repoRoot: node.repoRoot, type: 'unassigned' };
 	}
 }
 
-export function groupRefKey(ref: GroupRef): string {
-	switch (ref.type) {
-		case 'changelist': return `cl:${ref.name}`;
-		case 'unassigned': return 'unassigned';
-		case 'stash': return `stash:${ref.name}`;
-	}
-}
-
-export function sameGroupRef(a: GroupRef | undefined, b: GroupRef | undefined): boolean {
-	if (!a || !b) {
-		return a === b;
-	}
-	return groupRefKey(a) === groupRefKey(b);
-}
+export {
+	fileNodeIdentity,
+	folderNodeKey,
+	groupRefKey,
+	listNodeKey,
+	parseGroupRef,
+	prefixGroupKey,
+	sameGroupRef,
+	serializeGroupRef,
+} from './treeKeys';
 
 export function groupLabel(ref: GroupRef): string {
 	switch (ref.type) {
@@ -112,9 +112,12 @@ export function nodeFilePaths(node: TreeNode): string[] {
 
 export function fileNodeFor(owner: GroupRef, filePath: string, renamedFrom?: string): ChangelistFileNode {
 	switch (owner.type) {
-		case 'changelist': return { type: 'changelistFile', filePath, changelistName: owner.name, renamedFrom };
-		case 'unassigned': return { type: 'unassignedFile', filePath, renamedFrom };
-		case 'stash': return { type: 'stashedFile', filePath, stashName: owner.name };
+		case 'changelist':
+			return { type: 'changelistFile', repoRoot: owner.repoRoot, filePath, changelistName: owner.name, renamedFrom };
+		case 'unassigned':
+			return { type: 'unassignedFile', repoRoot: owner.repoRoot, filePath, renamedFrom };
+		case 'stash':
+			return { type: 'stashedFile', repoRoot: owner.repoRoot, filePath, stashName: owner.name };
 	}
 }
 
