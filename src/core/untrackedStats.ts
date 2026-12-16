@@ -6,8 +6,8 @@ export interface LineStats {
 	deletions: number;
 }
 
-/** Files larger than this are not read just to count lines. */
-const MAX_BYTES = 4 * 1024 * 1024;
+/** Files larger than this are not read just to count lines or pair moves. */
+export const MAX_BYTES = 4 * 1024 * 1024;
 /** A NUL byte this early means binary; git uses the same idea for its own diff. */
 const SNIFF_BYTES = 8000;
 
