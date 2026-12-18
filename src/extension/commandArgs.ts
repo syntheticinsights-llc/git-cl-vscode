@@ -263,20 +263,12 @@ export function changelistTargetFromArg(
 	return targetFromNode(workspaces, args, ['changelist']);
 }
 
-/** Resolves a hidden (stashed) changelist node clicked in the Changelists view. */
-export function stashTargetFromArg(
+/** Resolves an archived branch node clicked in the Changelists view. */
+export function archiveTargetFromArg(
 	workspaces: ChangelistWorkspaces,
 	args: unknown[]
 ): ChangelistTarget | undefined {
-	return targetFromNode(workspaces, args, ['stashedChangelist']);
-}
-
-/** Resolves either an active or a hidden changelist node clicked in the list. */
-export function changelistOrStashTargetFromArg(
-	workspaces: ChangelistWorkspaces,
-	args: unknown[]
-): ChangelistTarget | undefined {
-	return targetFromNode(workspaces, args, ['changelist', 'stashedChangelist']);
+	return targetFromNode(workspaces, args, ['archive']);
 }
 
 function targetFromNode(
@@ -332,8 +324,8 @@ export async function pickChangelistTarget(
 	return picked?.target;
 }
 
-/** Lets the user pick any hidden changelist across all open repositories. */
-export async function pickStashedChangelistTarget(
+/** Lets the user pick any archived branch across all open repositories. */
+export async function pickArchiveTarget(
 	workspaces: ChangelistWorkspaces,
 	action: string
 ): Promise<ChangelistTarget | undefined> {
@@ -343,29 +335,23 @@ export async function pickStashedChangelistTarget(
 	const multi = workspaces.isMultiRepo();
 	const items: TargetPickItem[] = [];
 	for (const workspace of workspaces.getWorkspaces()) {
-		const stashStore = workspace.getStashStore();
-		stashStore.load();
 		const repoLabel = workspaces.getRepoLabel(workspace.getGitRoot());
-		for (const name of stashStore.getNames()) {
-			const meta = stashStore.getStash(name);
-			const date = meta ? new Date(meta.timestamp).toLocaleString() : '';
-			const branch = meta?.source_branch ?? '';
-			const summary = `${meta?.files.length ?? 0} file(s) — from ${branch}, ${date}`;
+		for (const entry of workspace.getArchives()) {
+			const source = entry.sourceBranch ? `from ${entry.sourceBranch}, ` : '';
+			const summary = `${entry.syncState} · ${entry.files.length} file(s) — ${source}${new Date(entry.timestamp).toLocaleString()}`;
 			items.push({
-				label: name,
+				label: entry.name,
 				description: multi ? `${repoLabel} · ${summary}` : summary,
-				target: { workspace, name },
+				target: { workspace, name: entry.name },
 			});
 		}
 	}
-
 	if (items.length === 0) {
-		vscode.window.showInformationMessage(`git-cl: No stashed changelists to ${action}.`);
+		vscode.window.showInformationMessage(`git-cl: No archived branches to ${action}.`);
 		return undefined;
 	}
-
 	const picked = await vscode.window.showQuickPick(items, {
-		placeHolder: `Select a stashed changelist to ${action}`,
+		placeHolder: `Select an archived branch to ${action}`,
 	});
 	return picked?.target;
 }

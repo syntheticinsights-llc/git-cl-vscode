@@ -1,6 +1,6 @@
 import { sameChangesSnapshot, ChangesSnapshot } from '../../core/git/changeStatus';
 import { GitStatusMap } from '../../core/git/gitUtils';
-import { StashMetadata } from '../../core/changelists/stashStore';
+import type { ArchiveEntry } from '../../core/changelists/archiveStore';
 import { LineStats } from '../../core/git/untrackedStats';
 
 /** Snapshot of the cached data behind one repository's visible rows and files. */
@@ -9,7 +9,7 @@ export interface WorkspaceCaches {
 	readonly changes: ChangesSnapshot;
 	readonly changesError: string | undefined;
 	readonly changelists: Record<string, string[]>;
-	readonly stashData: Record<string, StashMetadata>;
+	readonly archives: readonly ArchiveEntry[];
 	readonly renames: ReadonlyMap<string, string>;
 	readonly unassigned: readonly string[];
 	readonly lineStats: ReadonlyMap<string, LineStats>;
@@ -21,13 +21,13 @@ export function compareWorkspaceCaches(
 	after: WorkspaceCaches
 ): { listDataChanged: boolean; filesDataChanged: boolean; changesDataChanged: boolean } {
 	const changelistsChanged = !sameFileGroups(before.changelists, after.changelists);
-	const stashChanged = !sameStashData(before.stashData, after.stashData);
+	const archivesChanged = !sameArchives(before.archives, after.archives);
 	const renamesChanged = !sameStringMap(before.renames, after.renames);
 	const lineStatsChanged = !sameLineStats(before.lineStats, after.lineStats);
 	const unassignedChanged = !sameStringArray(before.unassigned, after.unassigned);
 	const statusChanged = !sameStringMap(before.gitStatus, after.gitStatus);
 	const listDataChanged =
-		changelistsChanged || stashChanged || renamesChanged || lineStatsChanged || unassignedChanged;
+		changelistsChanged || archivesChanged || renamesChanged || lineStatsChanged || unassignedChanged;
 	return {
 		listDataChanged,
 		filesDataChanged: listDataChanged || statusChanged,
@@ -54,24 +54,44 @@ function sameFileGroups(
 	return true;
 }
 
-function sameStashData(
-	before: Record<string, StashMetadata>,
-	after: Record<string, StashMetadata>
-): boolean {
-	const beforeKeys = Object.keys(before);
-	const afterKeys = Object.keys(after);
-	if (beforeKeys.length !== afterKeys.length) {
+function sameArchives(before: readonly ArchiveEntry[], after: readonly ArchiveEntry[]): boolean {
+	if (before.length !== after.length) {
 		return false;
 	}
-	for (let i = 0; i < beforeKeys.length; i++) {
-		const key = beforeKeys[i];
-		const oldMeta = before[key];
-		const newMeta = after[key];
+	for (let i = 0; i < before.length; i++) {
+		const oldEntry = before[i];
+		const newEntry = after[i];
 		if (
-			key !== afterKeys[i] ||
-			!newMeta ||
-			oldMeta.source_branch !== newMeta.source_branch ||
-			!sameStringArray(oldMeta.files, newMeta.files)
+			oldEntry.name !== newEntry.name ||
+			oldEntry.syncState !== newEntry.syncState ||
+			oldEntry.commitSha !== newEntry.commitSha ||
+			oldEntry.sourceBranch !== newEntry.sourceBranch ||
+			oldEntry.timestamp !== newEntry.timestamp ||
+			oldEntry.remote !== newEntry.remote ||
+			!sameArchiveFiles(oldEntry.files, newEntry.files)
+		) {
+			return false;
+		}
+	}
+	return true;
+}
+
+function sameArchiveFiles(
+	before: readonly ArchiveEntry['files'][number][],
+	after: readonly ArchiveEntry['files'][number][]
+): boolean {
+	if (before.length !== after.length) {
+		return false;
+	}
+	for (let i = 0; i < before.length; i++) {
+		const a = before[i];
+		const b = after[i];
+		if (
+			a.path !== b.path ||
+			a.status !== b.status ||
+			a.renamedFrom !== b.renamedFrom ||
+			a.lineStats?.additions !== b.lineStats?.additions ||
+			a.lineStats?.deletions !== b.lineStats?.deletions
 		) {
 			return false;
 		}

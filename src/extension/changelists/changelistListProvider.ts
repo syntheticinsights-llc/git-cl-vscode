@@ -1,11 +1,12 @@
 import * as vscode from 'vscode';
 import {
+	ARCHIVED_SECTION_ICON,
+	archiveSyncIcon,
 	ChangelistIcon,
 	changelistIcon,
 	PREFIX_GROUP_ICON,
-	STASHED_CHANGELIST_ICON,
 } from './changelistIcons';
-import { buildChangelistGroupNodes, reconcileGroupNodes } from './changelistListModel';
+import { buildChangelistGroupNodes, formatArchiveTooltip, reconcileGroupNodes } from './changelistListModel';
 import { ChangelistWorkspace } from '../workspace/changelistWorkspace';
 import { ChangelistWorkspaces, WorkspaceDataEvent } from '../workspace/changelistWorkspaces';
 import { listNodeExpansionKey, TreeExpansionStore } from '../tree/treeExpansion';
@@ -15,6 +16,8 @@ import {
 	RowSnapshot,
 } from '../tree/treeRowRefresh';
 import {
+	ArchiveRowNode,
+	ArchivedSectionNode,
 	ChangelistEntryNode,
 	ChangelistFileNode,
 	ChangelistGroupNode,
@@ -33,9 +36,10 @@ import {
 } from '../tree/treeNodes';
 
 /**
- * Changelists, hidden changelists, and Unassigned for the active repository;
- * prefix groups stay intact and repository headers live in the Repositories
- * column instead. Selecting a row drives the companion [ChangelistFilesProvider].
+ * Active changelists, Unassigned and the collapsible Archived section for the
+ * active repository; prefix groups stay intact and repository headers live in
+ * the Repositories column instead. Selecting a row drives the companion
+ * [ChangelistFilesProvider].
  */
 export class ChangelistListProvider
 	implements vscode.TreeDataProvider<ChangelistGroupNode>, vscode.TreeDragAndDropController<ChangelistGroupNode>, vscode.Disposable
@@ -112,12 +116,18 @@ export class ChangelistListProvider
 		if (!element) {
 			return [...this.roots];
 		}
-		return element.type === 'prefixGroup' ? [...element.members] : [];
+		if (element.type === 'prefixGroup') {
+			return [...element.members];
+		}
+		return element.type === 'archivedSection' ? [...element.archives] : [];
 	}
 
 	getTreeItem(element: ChangelistGroupNode): vscode.TreeItem {
 		if (element.type === 'prefixGroup') {
 			return this.prefixGroupItem(element);
+		}
+		if (element.type === 'archivedSection') {
+			return this.archivedSectionItem(element);
 		}
 		const workspace = this.workspaces.getWorkspace(element.repoRoot);
 		if (!workspace) {
@@ -142,13 +152,14 @@ export class ChangelistListProvider
 				}
 				return item;
 			}
-			case 'stashedChangelist': {
-				const item = new vscode.TreeItem(element.name, vscode.TreeItemCollapsibleState.None);
+			case 'archive': {
+				const entry = element.entry;
+				const item = new vscode.TreeItem(entry.name, vscode.TreeItemCollapsibleState.None);
 				item.id = groupRefKey(ref);
-				item.contextValue = 'stashedChangelist';
-				item.iconPath = themeIcon(STASHED_CHANGELIST_ICON);
-				item.description = formatGroupDescription(element.metadata.files.length, undefined, 'hidden');
-				item.tooltip = `Hidden changelist (stashed from ${element.metadata.source_branch})`;
+				item.contextValue = archiveContextValue(entry.syncState);
+				item.iconPath = themeIcon(archiveSyncIcon(entry.syncState));
+				item.description = formatGroupDescription(entry.files.length, archiveLineStats(entry.files), entry.syncState);
+				item.tooltip = formatArchiveTooltip(element.entry);
 				return item;
 			}
 			case 'unassignedSection': {
@@ -243,7 +254,7 @@ export class ChangelistListProvider
 			? buildChangelistGroupNodes({
 				repoRoot: workspace.getGitRoot(),
 				changelistNames: workspace.getChangelistNames(),
-				stashedChangelists: workspace.getStashedChangelists(),
+				archives: workspace.getArchives(),
 				hasUnassigned: workspace.hasUnassignedFiles(),
 				groupByPrefix: workspace.isPrefixGroupingEnabled(),
 			})
@@ -254,10 +265,26 @@ export class ChangelistListProvider
 	private captureSnapshot(): RowSnapshot<ChangelistGroupNode> {
 		return captureRowSnapshot({
 			roots: this.roots,
-			childrenOf: node => node.type === 'prefixGroup' ? node.members : [],
+			childrenOf: node => {
+				if (node.type === 'prefixGroup') {
+					return node.members;
+				}
+				return node.type === 'archivedSection' ? node.archives : [];
+			},
 			keyOf: listNodeKey,
 			render: node => this.getTreeItem(node),
 		});
+	}
+
+	private archivedSectionItem(element: ArchivedSectionNode): vscode.TreeItem {
+		const count = element.archives.length;
+		const item = new vscode.TreeItem('Archived', this.headerState(element));
+		item.id = listNodeKey(element);
+		item.contextValue = 'archivedSection';
+		item.iconPath = themeIcon(ARCHIVED_SECTION_ICON);
+		item.description = `${count} ${count === 1 ? 'archive' : 'archives'}`;
+		item.tooltip = 'Archived branches under git-cl/*';
+		return item;
 	}
 
 	private prefixGroupItem(element: ChangelistPrefixGroupNode): vscode.TreeItem {
@@ -279,7 +306,7 @@ export class ChangelistListProvider
 		return item;
 	}
 
-	private headerState(element: ChangelistPrefixGroupNode): vscode.TreeItemCollapsibleState {
+	private headerState(element: ChangelistPrefixGroupNode | ArchivedSectionNode): vscode.TreeItemCollapsibleState {
 		const key = listNodeExpansionKey(element);
 		return key && this.expansion.isCollapsed(key)
 			? vscode.TreeItemCollapsibleState.Collapsed
@@ -320,6 +347,12 @@ function findParentInList(
 	target: ChangelistGroupNode
 ): ChangelistGroupNode | undefined {
 	for (const node of nodes) {
+		if (node.type === 'archivedSection') {
+			if (node.archives.some(member => sameTreeNode(member, target))) {
+				return node;
+			}
+			continue;
+		}
 		if (node.type !== 'prefixGroup') {
 			continue;
 		}
@@ -339,5 +372,30 @@ function sameTreeNode(a: ChangelistGroupNode, b: ChangelistGroupNode): boolean {
 		return a.type === 'prefixGroup' && b.type === 'prefixGroup' &&
 			a.repoRoot === b.repoRoot && a.prefix === b.prefix;
 	}
+	if (a.type === 'archivedSection' || b.type === 'archivedSection') {
+		return a.type === 'archivedSection' && b.type === 'archivedSection' &&
+			a.repoRoot === b.repoRoot;
+	}
 	return sameGroupRef(groupRefOf(a), groupRefOf(b));
 }
+
+
+function archiveContextValue(syncState: ArchiveRowNode['entry']['syncState']): string {
+	switch (syncState) {
+		case 'local': return 'archiveLocal';
+		case 'synced': return 'archiveSynced';
+		case 'remote': return 'archiveRemote';
+		case 'diverged': return 'archiveDiverged';
+	}
+}
+
+function archiveLineStats(files: ArchiveRowNode['entry']['files']): { additions: number; deletions: number } | undefined {
+	let additions = 0;
+	let deletions = 0;
+	for (const file of files) {
+		additions += file.lineStats?.additions ?? 0;
+		deletions += file.lineStats?.deletions ?? 0;
+	}
+	return additions > 0 || deletions > 0 ? { additions, deletions } : undefined;
+}
+

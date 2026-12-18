@@ -5,7 +5,7 @@ const COLLAPSED_KEYS_KEY = 'git-cl.collapsedTreeNodes';
 
 /** Stable key for a collapsible header in the Changelists view, or undefined for leaf rows. */
 export function listNodeExpansionKey(node: ChangelistGroupNode): string | undefined {
-	return node.type === 'prefixGroup' ? listNodeKey(node) : undefined;
+	return node.type === 'prefixGroup' || node.type === 'archivedSection' ? listNodeKey(node) : undefined;
 }
 
 /** Remembers which headers and folders the user collapsed, across data refreshes and reloads. */

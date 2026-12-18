@@ -10,6 +10,8 @@
  * it still reads as the bin for files no changelist owns.
  */
 
+import type { ArchiveSyncState } from '../../core/changelists/archiveStore';
+
 export interface ChangelistIcon {
 	readonly codicon: string;
 	readonly color?: string;
@@ -41,11 +43,20 @@ export const PREFIX_GROUP_ICON: ChangelistIcon = {
 	color: 'charts.purple',
 };
 
-/** A changelist whose changes are stashed off disk. */
-export const STASHED_CHANGELIST_ICON: ChangelistIcon = {
-	codicon: 'eye-closed',
+/** Header of the collapsible Archived section. */
+export const ARCHIVED_SECTION_ICON: ChangelistIcon = {
+	codicon: 'archive',
 	color: 'charts.purple',
 };
+
+export function archiveSyncIcon(syncState: ArchiveSyncState): ChangelistIcon {
+	switch (syncState) {
+		case 'local': return { codicon: 'cloud-upload', color: 'charts.orange' };
+		case 'synced': return { codicon: 'cloud', color: 'charts.green' };
+		case 'remote': return { codicon: 'cloud-download', color: 'charts.blue' };
+		case 'diverged': return { codicon: 'warning', color: 'charts.yellow' };
+	}
+}
 
 export function changelistIcon(name: string): ChangelistIcon {
 	const segments = name.toLowerCase().split('-');

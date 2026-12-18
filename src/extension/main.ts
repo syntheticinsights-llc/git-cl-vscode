@@ -1,12 +1,11 @@
 import * as vscode from 'vscode';
 import { showFormattedStatus } from './changelists/statusReport';
-import { registerBranchCommands } from './changelists/branchCommands';
 import { registerChangeCommands } from './changes/changeCommands';
 import { registerChangelistCommands } from './changelists/changelistCommands';
 import { registerChangelistStagingCommands } from './staging/changelistStagingCommands';
 import { registerFileCommands } from './files/fileCommands';
 import { registerGitCommands } from './changelists/gitCommands';
-import { registerVisibilityCommands } from './hiding/visibilityCommands';
+import { registerArchiveCommands } from './archives/archiveCommands';
 import { ViewMode } from '../core/fileTree';
 import { getGitRoot } from '../core/git/gitUtils';
 import { detectRepos, RepoRef } from './workspace/workspaceRepos';
@@ -165,8 +164,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 		...registerChangelistStagingCommands(workspaces),
 		...registerChangelistCommands(workspaces),
 		...registerGitCommands(workspaces),
-		...registerVisibilityCommands(workspaces),
-		...registerBranchCommands(workspaces),
+		...registerArchiveCommands(workspaces),
 	);
 	outputChannel.appendLine(`git-cl extension activated (${repos.length} repositories).`);
 }

@@ -1,7 +1,6 @@
 import { spawnSync } from 'child_process';
 import { parseArgs } from 'util';
 import { getGitCommonDir } from '../core/git/gitUtils';
-import { HiddenChangelistError } from '../core/changelists/hiddenChangelists';
 import { addCommand } from './commands/addCommand';
 import { CliCommand, CliExit, describeFailedCommand, OptionValues, print, printError, Repository } from './command';
 import { deleteCommand } from './commands/deleteCommand';
@@ -42,7 +41,7 @@ Commands:
   diff            Show git diff for one or more changelists
   prune           Remove the files git reports no change for
   review-prompt   Print the rendered review prompt for a changelist
-  guard-edit      Claude Code PreToolUse hook: exit 2 when the edited file is hidden`;
+  guard-edit      Compatibility no-op hook command (always exits 0)`;
 
 interface ParsedArgs {
 	flags: OptionValues;
@@ -140,10 +139,6 @@ function exitCodeFor(error: unknown): number {
 	if (error instanceof UsageError) {
 		printError(`usage: ${error.usage}\n${error.prog}: error: ${error.message}`);
 		return 2;
-	}
-	if (error instanceof HiddenChangelistError) {
-		printError(error.message);
-		return 1;
 	}
 	printError(`Error: ${error instanceof Error ? error.message : String(error)}`);
 	return 1;

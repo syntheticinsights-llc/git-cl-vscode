@@ -1,6 +1,4 @@
 import { ChangelistStore } from '../../core/changelists/changelistStore';
-import { assertNotHidden } from '../../core/changelists/hiddenChangelists';
-import { StashStore } from '../../core/changelists/stashStore';
 import { CliCommand, OptionValues, print, Repository } from '../command';
 
 export const deleteCommand: CliCommand = {
@@ -28,10 +26,7 @@ async function deleteChangelists({ gitRoot, gitCommonDir }: Repository, flags: O
 		throw new Error('No changelist names provided.');
 	}
 
-	const stashStore = new StashStore(gitRoot, gitCommonDir);
 	const messages = await new ChangelistStore(gitRoot, gitCommonDir).update(store => {
-		stashStore.load();
-		assertNotHidden(names, stashStore);
 		return deleteAll ? [deleteEvery(store)] : names.map(name => deleteNamed(store, name));
 	});
 	messages.forEach(message => print(message));

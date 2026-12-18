@@ -3,8 +3,6 @@ import * as os from 'os';
 import * as path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildReviewPromptForChangelist } from '../../../src/cli/commands/reviewPromptCommand';
-import { HiddenChangelistError } from '../../../src/core/changelists/hiddenChangelists';
-import { StashMetadata } from '../../../src/core/changelists/stashStore';
 
 const tempDirs: string[] = [];
 
@@ -64,18 +62,4 @@ describe('buildReviewPromptForChangelist', () => {
 		expect(buildReviewPromptForChangelist(repo, 'missing')).toBeUndefined();
 	});
 
-	it('rejects hidden changelists', () => {
-		const repo = makeRepo();
-		const stash: StashMetadata = {
-			stash_ref: 'stash@{0}',
-			stash_message: 'git-cl: secret',
-			files: ['a.ts'],
-			timestamp: '2026-11-27T00:00:00Z',
-			source_branch: 'main',
-			file_categories: { unstaged_changes: ['a.ts'], staged_additions: [], untracked: [], deleted: [] },
-		};
-		fs.writeFileSync(path.join(repo.gitCommonDir, 'cl-stashes.json'), JSON.stringify({ secret: stash }), 'utf-8');
-
-		expect(() => buildReviewPromptForChangelist(repo, 'secret')).toThrow(HiddenChangelistError);
-	});
 });

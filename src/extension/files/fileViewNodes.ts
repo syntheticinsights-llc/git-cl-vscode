@@ -101,5 +101,7 @@ function updateReusedNode(
 		oldNode.renamedFrom = freshNode.renamedFrom;
 	} else if (oldNode.type === 'unassignedFile' && freshNode.type === 'unassignedFile') {
 		oldNode.renamedFrom = freshNode.renamedFrom;
+	} else if (oldNode.type === 'archiveFile' && freshNode.type === 'archiveFile') {
+		oldNode.renamedFrom = freshNode.renamedFrom;
 	}
 }

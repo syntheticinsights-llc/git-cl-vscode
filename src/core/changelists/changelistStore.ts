@@ -1,9 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { writeFileAtomic } from '../atomicFile';
-import { assertFilesNotHidden, assertNotHidden, HiddenChangelistSource, HiddenFileSource } from './hiddenChangelists';
 import { withLock } from '../lock';
-import { StashStore } from './stashStore';
 
 /** JSON shape of cl.json: mapping of changelist name → file paths */
 export type ChangelistData = Record<string, string[]>;
@@ -178,21 +176,15 @@ export class ChangelistStore {
 	/**
 	 * Add files to a changelist. Creates the changelist if it doesn't exist.
 	 * Files are automatically removed from any other changelist (single-ownership).
-	 * Validates name and sanitizes paths. Rejects hidden (stashed) target
-	 * changelists and files that belong to one, as known to stashStore.
+	 * Validates name and sanitizes paths.
 	 */
-	addFiles(name: string, files: string[], stashStore?: HiddenChangelistSource & HiddenFileSource): void {
+	addFiles(name: string, files: string[]): void {
 		const nameError = validateChangelistName(name);
 		if (nameError) {
 			throw new Error(nameError);
 		}
 
 		const sanitized = files.map(f => sanitizeFilePath(f, this.gitRoot));
-
-		if (stashStore) {
-			assertNotHidden([name], stashStore);
-			assertFilesNotHidden(sanitized, stashStore);
-		}
 
 		// Remove files from any existing changelist (single-ownership)
 		const fileSet = new Set(sanitized);
@@ -213,11 +205,10 @@ export class ChangelistStore {
 		}
 	}
 
-	/** Add files under the lock, checking them against stash data loaded under the same lock. */
-	addFilesLocked(name: string, files: string[], stashStore: StashStore): Promise<void> {
+	/** Add files under the lock. */
+	addFilesLocked(name: string, files: string[]): Promise<void> {
 		return this.update(store => {
-			stashStore.load();
-			store.addFiles(name, files, stashStore);
+			store.addFiles(name, files);
 		});
 	}
 

@@ -1,6 +1,4 @@
 import { ChangelistStore, resolveRepoPath } from '../../core/changelists/changelistStore';
-import { assertFilesNotHidden } from '../../core/changelists/hiddenChangelists';
-import { StashStore } from '../../core/changelists/stashStore';
 import { CliCommand, OptionValues, print, Repository } from '../command';
 
 export const removeCommand: CliCommand = {
@@ -20,10 +18,7 @@ options:
 
 async function removeFiles({ gitRoot, gitCommonDir }: Repository, _flags: OptionValues, args: string[]): Promise<number> {
 	const files = args.map(arg => resolveRepoPath(arg, process.cwd(), gitRoot));
-	const stashStore = new StashStore(gitRoot, gitCommonDir);
 	const messages = await new ChangelistStore(gitRoot, gitCommonDir).update(store => {
-		stashStore.load();
-		assertFilesNotHidden(files, stashStore);
 		return files.map((file, i) => {
 			const name = store.findChangelist(file);
 			if (name === null) {

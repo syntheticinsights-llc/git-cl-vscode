@@ -1,18 +1,11 @@
 import * as path from 'path';
 import { ChangelistData, ChangelistStore } from '../../core/changelists/changelistStore';
+import { ArchiveSummary, listArchiveSummaries } from '../../core/changelists/archiveStore';
 import { getGitStatusSnapshot } from '../../core/git/gitUtils';
-import { assertNotHidden } from '../../core/changelists/hiddenChangelists';
-import { StashData, StashStore } from '../../core/changelists/stashStore';
 import { CliCommand, CliExit, OptionValues, print, printError, Repository } from '../command';
 import { CONFLICT_CODES, formatFileStatus, relativeToRoot, resolvePath, shouldUseColor } from '../fileStatusFormat';
 
 const ISO_TIMESTAMP = /^(\d{4})-?(\d{2})-?(\d{2})(?:.(\d{2})(?::?(\d{2})(?::?(\d{2})(?:[.,]\d+)?)?)?(?:Z|[+-]\d{2}(?::?\d{2}(?::?\d{2}(?:[.,]\d+)?)?)?)?)?$/;
-
-interface StashedChangelist {
-	name: string;
-	fileCount: number;
-	timestamp: string;
-}
 
 export const statusCommand: CliCommand = {
 	name: 'status',
@@ -41,26 +34,26 @@ async function showStatus(repository: Repository, flags: OptionValues, names: st
 	const { gitRoot } = repository;
 	const selectedNames = names.length > 0 ? new Set(names) : undefined;
 	const changelists = loadChangelists(repository);
-	const stashStore = loadStashStore(repository);
-	assertNotHidden(names, stashStore);
-	const stashes = stashStore.getAll();
+	const archives = selectedNames === undefined
+		? await listArchiveSummaries(gitRoot, message => printError(`Warning: ${message}`))
+		: [];
 	const statusMap = await readStatusMap(gitRoot, flags['no-untracked'] !== true);
 	const useColor = shouldUseColor(flags['no-color'] === true);
-	const hasStashes = Object.keys(stashes).length > 0;
+	const hasArchives = archives.length > 0;
 
 	const { shownAny, assignedFiles } = showActiveChangelists(changelists, selectedNames, statusMap, gitRoot, useColor);
 
-	if (hasStashes && selectedNames === undefined) {
+	if (hasArchives && selectedNames === undefined) {
 		if (shownAny) {
 			print();
 		}
-		showStashedChangelists(stashes);
+		showArchivedChangelists(archives);
 	}
 
 	if (selectedNames === undefined || flags['include-no-cl'] === true) {
 		const unassignedFiles = [...statusMap.keys()].filter(file => !assignedFiles.has(file));
 		if (unassignedFiles.length > 0) {
-			if (shownAny || hasStashes) {
+			if (shownAny || hasArchives) {
 				print();
 			}
 			print('No Changelist:');
@@ -73,7 +66,7 @@ async function showStatus(repository: Repository, flags: OptionValues, names: st
 	const conflictCount = [...statusMap.values()].filter(code => CONFLICT_CODES.has(code)).length;
 	if (conflictCount > 0) {
 		print();
-		print(`Note: ${conflictCount} file(s) with merge conflicts. Resolve before staging, committing, or stashing.`);
+		print(`Note: ${conflictCount} file(s) with merge conflicts. Resolve before staging, committing, or restoring archives.`);
 	}
 	return 0;
 }
@@ -82,12 +75,6 @@ function loadChangelists({ gitRoot, gitCommonDir }: Repository): Readonly<Change
 	const store = new ChangelistStore(gitRoot, gitCommonDir);
 	store.load();
 	return store.getAll();
-}
-
-function loadStashStore({ gitRoot, gitCommonDir }: Repository): StashStore {
-	const store = new StashStore(gitRoot, gitCommonDir);
-	store.load();
-	return store;
 }
 
 async function readStatusMap(gitRoot: string, includeUntracked: boolean): Promise<Map<string, string>> {
@@ -122,9 +109,6 @@ function showActiveChangelists(
 	let shownAny = false;
 
 	for (const [name, files] of Object.entries(changelists)) {
-		if (name.endsWith('_stashed')) {
-			continue;
-		}
 		for (const file of files) {
 			const absolute = resolvePath(path.resolve(gitRoot, file));
 			const rootRelative = relativeToRoot(absolute, gitRoot);
@@ -148,21 +132,22 @@ function showActiveChangelists(
 	return { shownAny, assignedFiles };
 }
 
-function showStashedChangelists(stashes: Readonly<StashData>): void {
-	print('Stashed Changelists:');
-	const stashed: StashedChangelist[] = Object.entries(stashes).map(([name, metadata]) => ({
-		name,
-		fileCount: metadata.files.length,
-		timestamp: metadata.timestamp,
+function showArchivedChangelists(entries: readonly ArchiveSummary[]): void {
+	print('Archived Changelists:');
+	const archived = entries.map(entry => ({
+		name: entry.name,
+		syncState: entry.syncState,
+		fileCount: entry.fileCount,
+		timestamp: entry.timestamp,
 	}));
-	stashed.sort((a, b) => compareCodeUnits(b.timestamp, a.timestamp));
-	for (const { name, fileCount, timestamp } of stashed) {
+	archived.sort((a, b) => compareCodeUnits(b.timestamp, a.timestamp));
+	for (const { name, syncState, fileCount, timestamp } of archived) {
 		const fileWord = fileCount === 1 ? 'file' : 'files';
-		print(`  ${name} (${fileCount} ${fileWord}, ${formatStashTime(timestamp)})`);
+		print(`  ${name} (${syncState}, ${fileCount} ${fileWord}, ${formatArchiveTime(timestamp)})`);
 	}
 }
 
-function formatStashTime(timestamp: string): string {
+function formatArchiveTime(timestamp: string): string {
 	const match = ISO_TIMESTAMP.exec(timestamp);
 	if (!match) {
 		return 'unknown time';

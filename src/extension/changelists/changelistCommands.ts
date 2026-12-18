@@ -2,11 +2,9 @@ import * as vscode from 'vscode';
 import { getGitStatus } from '../../core/git/gitUtils';
 import { renderReviewPrompt } from '../../core/changelists/reviewPrompt';
 import { editReviewTemplate, readReviewTemplate } from './reviewTemplate';
-import { unstashSingleChangelist } from '../hiding/stashActions';
 import { ChangelistWorkspace } from '../workspace/changelistWorkspace';
 import { ChangelistWorkspaces } from '../workspace/changelistWorkspaces';
 import {
-	changelistOrStashTargetFromArg,
 	changelistTargetFromArg,
 	pickChangelistTarget,
 } from '../commandArgs';
@@ -16,14 +14,10 @@ export function registerChangelistCommands(workspaces: ChangelistWorkspaces): vs
 		vscode.commands.registerCommand(
 			'git-cl.deleteChangelist',
 			async (...args: unknown[]) => {
-				const target = changelistOrStashTargetFromArg(workspaces, args) ??
+				const target = changelistTargetFromArg(workspaces, args) ??
 					await pickChangelistTarget(workspaces, 'disband');
 				if (target) {
-					await disbandChangelistWithConfirmation(
-						target.workspace,
-						target.workspace.getGitRoot(),
-						target.name
-					);
+					await disbandChangelistWithConfirmation(target.workspace, target.name);
 				}
 			}
 		),
@@ -120,36 +114,22 @@ async function pruneWorkspace(
 async function disbandAllChangelists(workspace: ChangelistWorkspace): Promise<void> {
 	const store = workspace.getChangelistStore();
 	store.load();
-	const stashStore = workspace.getStashStore();
-	stashStore.load();
 	const names = store.getNames();
-	const hiddenNames = stashStore.getNames();
-	const totalNames = names.length + hiddenNames.length;
-	if (totalNames === 0) {
+	if (names.length === 0) {
 		vscode.window.showInformationMessage('git-cl: No changelists to disband.');
 		return;
 	}
-
-	const totalFiles = names.reduce((sum, name) => sum + store.getFiles(name).length, 0) +
-		hiddenNames.reduce((sum, name) => sum + (stashStore.getStash(name)?.files.length ?? 0), 0);
-	const hiddenNote = hiddenNames.length > 0 ? ' Hidden changes will be shown again first.' : '';
+	const totalFiles = names.reduce((sum, name) => sum + store.getFiles(name).length, 0);
 	const message = totalFiles > 0
-		? `Disband all ${totalNames} changelist(s)? ${totalFiles} file(s) will be moved to Unassigned.${hiddenNote}`
+		? `Disband all ${names.length} changelist(s)? ${totalFiles} file(s) will be moved to Unassigned.`
 		: `Disband all ${names.length} empty changelist(s)?`;
-
 	const answer = await vscode.window.showWarningMessage(
 		message,
 		{ modal: true },
 		'Disband All'
 	);
-
 	if (answer !== 'Disband All') {
 		return;
-	}
-
-	const gitRoot = workspace.getGitRoot();
-	for (const name of hiddenNames) {
-		await unstashSingleChangelist(workspace, name, gitRoot, false);
 	}
 	try {
 		await store.update(s => s.deleteAll());
@@ -188,39 +168,26 @@ async function pickAndCopyFromChangelist(
 
 /**
  * Disband a changelist after confirming with the user: its files move to
- * Unassigned with their changes kept. Hidden changes are shown again first.
+ * Unassigned with their changes kept.
  */
 async function disbandChangelistWithConfirmation(
 	workspace: ChangelistWorkspace,
-	gitRoot: string,
 	name: string
 ): Promise<void> {
 	const store = workspace.getChangelistStore();
 	store.load();
-	const stashStore = workspace.getStashStore();
-	stashStore.load();
-	const hiddenFiles = stashStore.getStash(name)?.files;
-	const files = hiddenFiles ?? store.getFiles(name);
-	const hiddenNote = hiddenFiles ? ' Its hidden changes will be shown again first.' : '';
-
+	const files = store.getFiles(name);
 	const message = files.length > 0
-		? `Disband changelist "${name}"? ${files.length} file(s) will be moved to Unassigned.${hiddenNote}`
+		? `Disband changelist "${name}"? ${files.length} file(s) will be moved to Unassigned.`
 		: `Disband empty changelist "${name}"?`;
-
 	const answer = await vscode.window.showWarningMessage(
 		message,
 		{ modal: true },
 		'Disband'
 	);
-
 	if (answer !== 'Disband') {
 		return;
 	}
-
-	if (hiddenFiles && !await unstashSingleChangelist(workspace, name, gitRoot, false)) {
-		return;
-	}
-
 	try {
 		await store.update(s => s.deleteChangelist(name));
 	} catch (e: unknown) {
@@ -228,6 +195,5 @@ async function disbandChangelistWithConfirmation(
 		vscode.window.showErrorMessage(`git-cl: ${msg}`);
 		return;
 	}
-
 	await workspace.refresh();
 }

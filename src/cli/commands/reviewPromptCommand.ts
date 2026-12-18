@@ -1,8 +1,6 @@
 import * as fs from 'fs';
 import { ChangelistStore } from '../../core/changelists/changelistStore';
-import { assertNotHidden } from '../../core/changelists/hiddenChangelists';
 import { readReviewTemplateFile, renderReviewPrompt, workspaceReviewTemplateFile } from '../../core/changelists/reviewPrompt';
-import { StashStore } from '../../core/changelists/stashStore';
 import { CliCommand, OptionValues, printError, Repository } from '../command';
 
 export const reviewPromptCommand: CliCommand = {
@@ -24,10 +22,6 @@ options:
 
 /** Renders the review prompt for `name`, returning `undefined` when the changelist does not exist. */
 export function buildReviewPromptForChangelist({ gitRoot, gitCommonDir }: Repository, name: string): string | undefined {
-	const stashStore = new StashStore(gitRoot, gitCommonDir);
-	stashStore.load();
-	assertNotHidden([name], stashStore);
-
 	const store = new ChangelistStore(gitRoot, gitCommonDir);
 	store.load();
 	const changelists = store.getAll();

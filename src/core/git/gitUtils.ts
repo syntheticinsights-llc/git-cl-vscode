@@ -1,16 +1,10 @@
-import { execFile } from 'child_process';
+import { execFile, spawn } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { ChangesSnapshot, parsePorcelainChanges } from './changeStatus';
 
 /** Result of parsing git status --porcelain output */
 export type GitStatusMap = Map<string, string>;
-
-/** A single stash entry from git stash list */
-export interface StashEntry {
-	ref: string;
-	message: string;
-}
 
 /** Options for gitDiff */
 export interface DiffOptions {
@@ -21,12 +15,13 @@ export interface DiffOptions {
  * Execute a git command using execFile (no shell) for safety.
  * All commands run with cwd set to the given directory.
  */
-function execGitIn(args: string[], cwd: string): Promise<string> {
+function execGitIn(args: string[], cwd: string, env?: NodeJS.ProcessEnv): Promise<string> {
 	return new Promise((resolve, reject) => {
-		execFile('git', args, { cwd, maxBuffer: 10 * 1024 * 1024 }, (error, stdout, stderr) => {
+		execFile('git', args, { cwd, env: env ? { ...process.env, ...env } : undefined, maxBuffer: 10 * 1024 * 1024 }, (error, stdout, stderr) => {
 			if (error) {
 				const msg = stderr.trim() || stdout.trim() || error.message;
-				reject(new Error(`git ${args[0]} failed: ${msg}`));
+				const command = args.find(arg => !arg.startsWith('-')) ?? args[0];
+				reject(new Error(`git ${command} failed: ${msg}`));
 				return;
 			}
 			resolve(stdout);
@@ -37,6 +32,63 @@ function execGitIn(args: string[], cwd: string): Promise<string> {
 /** Runs git in [gitRoot] and returns its trimmed-free stdout. */
 export function runGit(gitRoot: string, args: readonly string[]): Promise<string> {
 	return execGitIn([...args], gitRoot);
+}
+
+/** Runs git in [gitRoot] with extra environment variables, such as a temporary GIT_INDEX_FILE. */
+export function runGitWithEnv(
+	gitRoot: string,
+	args: readonly string[],
+	env: NodeJS.ProcessEnv
+): Promise<string> {
+	return execGitIn([...args], gitRoot, env);
+}
+
+export interface GitProcessResult {
+	code: number;
+	stdout: Buffer;
+	stderr: string;
+}
+
+/**
+ * Runs git and returns its exit code and raw stdout, for commands such as
+ * merge-file where a non-zero status is an outcome rather than a process error.
+ */
+export function runGitProcess(
+	gitRoot: string,
+	args: readonly string[],
+	options: { env?: NodeJS.ProcessEnv; input?: Buffer | string } = {}
+): Promise<GitProcessResult> {
+	return new Promise((resolve, reject) => {
+		const child = spawn('git', [...args], {
+			cwd: gitRoot,
+			env: options.env ? { ...process.env, ...options.env } : process.env,
+			stdio: ['pipe', 'pipe', 'pipe'],
+		});
+		const chunks: Buffer[] = [];
+		let stderr = '';
+		let settled = false;
+		child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
+		child.stderr.on('data', (chunk: Buffer) => {
+			stderr += chunk.toString('utf8');
+		});
+		child.on('error', error => {
+			if (!settled) {
+				settled = true;
+				reject(error);
+			}
+		});
+		child.on('close', code => {
+			if (!settled) {
+				settled = true;
+				resolve({ code: code ?? 1, stdout: Buffer.concat(chunks), stderr });
+			}
+		});
+		if (options.input !== undefined) {
+			child.stdin.end(options.input);
+		} else {
+			child.stdin.end();
+		}
+	});
 }
 
 /**
@@ -162,20 +214,12 @@ export async function getGitStatus(gitRoot: string): Promise<GitStatusMap> {
 }
 
 /**
- * Line counts of the working tree against HEAD, keyed by repository-relative path.
- *
- * `-z` keeps paths containing tabs or newlines parseable, and running without a
- * pathspec avoids the command-line length limit that a few hundred changed files
- * reach on Windows. A rename arrives as `added\tremoved\t\0old\0new\0`; only the
- * new path gets the counts, because the old one is what disappeared.
+ * Parses `git diff --numstat -z` output into path → line counts. Binary entries
+ * map to undefined so callers can still list the file. A path may contain tabs;
+ * a rename arrives as `added\tremoved\t\0old\0new\0` and is keyed by its new path.
  */
-export async function getWorkingTreeLineStats(
-	gitRoot: string
-): Promise<Map<string, { additions: number; deletions: number }>> {
-	const stats = new Map<string, { additions: number; deletions: number }>();
-	// --no-optional-locks prevents `git diff HEAD` from refreshing the index and
-	// re-triggering the `.git/index` watcher in ChangelistWorkspace.
-	const output = await execGitIn(['--no-optional-locks', 'diff', '--numstat', '-z', 'HEAD'], gitRoot);
+export function parseNumstatZ(output: string): Map<string, { additions: number; deletions: number } | undefined> {
+	const stats = new Map<string, { additions: number; deletions: number } | undefined>();
 	const fields = output.split('\0');
 	for (let index = 0; index < fields.length; index++) {
 		const field = fields[index];
@@ -190,20 +234,43 @@ export async function getWorkingTreeLineStats(
 		}
 		const added = field.slice(0, firstTab);
 		const removed = field.slice(firstTab + 1, secondTab);
-		const path = field.slice(secondTab + 1);
-		if (added === '-' || removed === '-') {
-			continue;
+		const filePath = field.slice(secondTab + 1);
+		const counts = added === '-' || removed === '-'
+			? undefined
+			: { additions: Number(added), deletions: Number(removed) };
+		if (filePath) {
+			stats.set(filePath, counts);
+		} else {
+			// A rename or copy leaves the path empty and stores both paths as the next two fields.
+			const oldPath = fields[++index];
+			const newPath = fields[++index];
+			const target = newPath || oldPath;
+			if (target) {
+				stats.set(target, counts);
+			}
 		}
-		const counts = { additions: Number(added), deletions: Number(removed) };
-		if (path) {
-			stats.set(path, counts);
-			continue;
-		}
-		// A rename or copy leaves the path empty and stores both paths as the next two fields.
-		index += 2;
-		const newPath = fields[index];
-		if (newPath) {
-			stats.set(newPath, counts);
+	}
+	return stats;
+}
+
+/**
+ * Line counts of the working tree against HEAD, keyed by repository-relative path.
+ *
+ * `-z` keeps paths containing tabs or newlines parseable, and running without a
+ * pathspec avoids the command-line length limit that a few hundred changed files
+ * reach on Windows. A rename arrives as `added\tremoved\t\0old\0new\0`; only the
+ * new path gets the counts, because the old one is what disappeared.
+ */
+export async function getWorkingTreeLineStats(
+	gitRoot: string
+): Promise<Map<string, { additions: number; deletions: number }>> {
+	// --no-optional-locks prevents `git diff HEAD` from refreshing the index and
+	// re-triggering the `.git/index` watcher in ChangelistWorkspace.
+	const output = await execGitIn(['--no-optional-locks', 'diff', '--numstat', '-z', 'HEAD'], gitRoot);
+	const stats = new Map<string, { additions: number; deletions: number }>();
+	for (const [filePath, counts] of parseNumstatZ(output)) {
+		if (counts) {
+			stats.set(filePath, counts);
 		}
 	}
 	return stats;
@@ -237,22 +304,30 @@ export async function gitCheckout(files: string[], gitRoot: string): Promise<voi
 	if (files.length === 0) {
 		return;
 	}
-	await execGitIn(['checkout', 'HEAD', '--', ...files], gitRoot);
+	await execGitIn(['--literal-pathspecs', 'checkout', 'HEAD', '--', ...files], gitRoot);
 }
 
 /**
  * Returns the subset of [files] that exist in HEAD. Returns an empty set when
- * HEAD is unborn (no commits yet) or when [files] is empty.
+ * HEAD is unborn (no commits yet) or when [files] is empty. When HEAD exists a
+ * failed query throws, so callers never mistake an error for "not tracked".
  */
 export async function getHeadFiles(files: readonly string[], gitRoot: string): Promise<Set<string>> {
 	if (files.length === 0) {
 		return new Set();
 	}
 	try {
-		const output = await execGitIn(['--no-optional-locks', 'ls-tree', '-r', '--name-only', '-z', 'HEAD', '--', ...files], gitRoot);
+		const output = await execGitIn(
+			['--no-optional-locks', '--literal-pathspecs', 'ls-tree', '-r', '--name-only', '-z', 'HEAD', '--', ...files],
+			gitRoot
+		);
 		return new Set(output.split('\0').filter(Boolean));
-	} catch {
-		return new Set();
+	} catch (error: unknown) {
+		// An unborn HEAD cannot list files; any failure once HEAD exists must abort the caller.
+		if (!await getHeadCommit(gitRoot)) {
+			return new Set();
+		}
+		throw error;
 	}
 }
 
@@ -264,7 +339,7 @@ export async function gitRemoveFromIndex(files: readonly string[], gitRoot: stri
 	if (files.length === 0) {
 		return;
 	}
-	await execGitIn(['rm', '--cached', '-f', '--ignore-unmatch', '--', ...files], gitRoot);
+	await execGitIn(['--literal-pathspecs', 'rm', '--cached', '-f', '--ignore-unmatch', '--', ...files], gitRoot);
 }
 
 /**
@@ -327,62 +402,6 @@ export async function gitDiff(files: string[], gitRoot: string, options?: DiffOp
 	return execGitIn(args, gitRoot);
 }
 
-/**
- * Creates a stash with the given message.
- * If files are specified, only those files are stashed (using --).
- * Use includeUntracked to also stash untracked files.
- */
-export async function gitStashPush(message: string, gitRoot: string, files?: string[], options?: { includeUntracked?: boolean }): Promise<void> {
-	const args = ['stash', 'push', '-m', message];
-	if (options?.includeUntracked) {
-		args.push('--include-untracked');
-	}
-	if (files && files.length > 0) {
-		args.push('--', ...files);
-	}
-	await execGitIn(args, gitRoot);
-}
-
-/**
- * Drops a specific stash reference (e.g., "stash@{0}").
- */
-export async function gitStashDrop(ref: string, gitRoot: string): Promise<void> {
-	await execGitIn(['stash', 'drop', ref], gitRoot);
-}
-
-/**
- * Pops a specific stash reference (e.g., "stash@{0}").
- */
-export async function gitStashPop(ref: string, gitRoot: string): Promise<void> {
-	await execGitIn(['stash', 'pop', ref], gitRoot);
-}
-
-/**
- * Lists stash entries with their references and messages.
- */
-export async function gitStashList(gitRoot: string): Promise<StashEntry[]> {
-	let output: string;
-	try {
-		output = await execGitIn(['stash', 'list'], gitRoot);
-	} catch {
-		return [];
-	}
-	const entries: StashEntry[] = [];
-	for (const line of output.split('\n')) {
-		if (!line.trim()) {
-			continue;
-		}
-		// Format: "stash@{0}: On branch: message"
-		const colonIndex = line.indexOf(':');
-		if (colonIndex === -1) {
-			continue;
-		}
-		const ref = line.substring(0, colonIndex);
-		const message = line.substring(colonIndex + 2);
-		entries.push({ ref, message });
-	}
-	return entries;
-}
 
 /**
  * Returns the current branch name, or null if in detached HEAD state.
@@ -406,35 +425,4 @@ export async function getHeadCommit(gitRoot: string): Promise<string | null> {
 	} catch {
 		return null;
 	}
-}
-
-/**
- * Creates and switches to a new branch.
- * If base is provided, the branch is created from that base ref.
- */
-export async function gitCheckoutBranch(name: string, gitRoot: string, base?: string): Promise<void> {
-	const args = ['checkout', '-b', name];
-	if (base) {
-		args.push(base);
-	}
-	await execGitIn(args, gitRoot);
-}
-
-/**
- * Checks if a local branch exists.
- */
-export async function gitBranchExists(name: string, gitRoot: string): Promise<boolean> {
-	try {
-		await execGitIn(['rev-parse', '--verify', `refs/heads/${name}`], gitRoot);
-		return true;
-	} catch {
-		return false;
-	}
-}
-
-/**
- * Switches to an existing branch.
- */
-export async function gitCheckoutExistingBranch(name: string, gitRoot: string): Promise<void> {
-	await execGitIn(['checkout', name], gitRoot);
 }

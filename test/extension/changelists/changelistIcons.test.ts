@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+	ARCHIVED_SECTION_ICON,
+	archiveSyncIcon,
 	changelistIcon,
 	DEFAULT_CHANGELIST_ICON,
 	PREFIX_GROUP_ICON,
-	STASHED_CHANGELIST_ICON,
 } from '../../../src/extension/changelists/changelistIcons';
 
 describe('changelistIcon', () => {
@@ -60,8 +61,15 @@ describe('changelistIcon', () => {
 });
 
 describe('view chrome icons', () => {
-	it('tints group headers and hidden changelists', () => {
+	it('tints group headers and the Archived section', () => {
 		expect(PREFIX_GROUP_ICON).toEqual({ codicon: 'layers', color: 'charts.purple' });
-		expect(STASHED_CHANGELIST_ICON).toEqual({ codicon: 'eye-closed', color: 'charts.purple' });
+		expect(ARCHIVED_SECTION_ICON).toEqual({ codicon: 'archive', color: 'charts.purple' });
+	});
+
+	it('distinguishes every archive sync state', () => {
+		expect(archiveSyncIcon('local').codicon).toBe('cloud-upload');
+		expect(archiveSyncIcon('synced').codicon).toBe('cloud');
+		expect(archiveSyncIcon('remote').codicon).toBe('cloud-download');
+		expect(archiveSyncIcon('diverged').codicon).toBe('warning');
 	});
 });

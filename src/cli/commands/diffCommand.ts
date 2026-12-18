@@ -3,8 +3,6 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { ChangelistStore } from '../../core/changelists/changelistStore';
 import { getGitStatusSnapshot } from '../../core/git/gitUtils';
-import { assertNotHidden } from '../../core/changelists/hiddenChangelists';
-import { StashStore } from '../../core/changelists/stashStore';
 import { CliCommand, CliExit, OptionValues, print, printError, Repository } from '../command';
 import { relativeToCwd, relativeToRoot, resolvePath } from '../fileStatusFormat';
 
@@ -28,9 +26,6 @@ options:
 };
 
 async function showDiff({ gitRoot, gitCommonDir }: Repository, flags: OptionValues, names: string[]): Promise<number> {
-	const stashStore = new StashStore(gitRoot, gitCommonDir);
-	stashStore.load();
-	assertNotHidden(names, stashStore);
 	const store = new ChangelistStore(gitRoot, gitCommonDir);
 	store.load();
 	const changelists = store.getAll();

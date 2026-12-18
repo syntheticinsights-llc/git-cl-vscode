@@ -11,7 +11,8 @@ import { getGitStatusSnapshot, getHeadCommit, getWorkingTreeLineStats, GitStatus
 import { groupBySharedPrefix, PrefixGroupingNode } from '../../core/changelists/prefixGrouping';
 import { groupedRenames, visibleFiles } from '../../core/git/renames';
 import { detectRenamePairs } from '../../core/git/renamePairing';
-import { StashMetadata, StashStore } from '../../core/changelists/stashStore';
+import { ArchiveEntry, ArchiveSnapshotCache, listArchiveEntries } from '../../core/changelists/archiveStore';
+import type { ArchiveFileEntry } from '../../core/changelists/archiveFiles';
 import {
 	classifyStagingState,
 	FileStagingState,
@@ -45,7 +46,7 @@ export class ChangelistWorkspace implements vscode.Disposable {
 	readonly onDidChangeData = this._onDidChangeData.event;
 
 	private readonly changelistStore: ChangelistStore;
-	private readonly stashStore: StashStore;
+	private readonly archiveCache = new ArchiveSnapshotCache();
 	private readonly disposables: vscode.Disposable[] = [];
 	private repoWatchers: vscode.Disposable[] = [];
 
@@ -57,7 +58,7 @@ export class ChangelistWorkspace implements vscode.Disposable {
 
 	// Cached data from the last refresh
 	private cachedChangelists: Record<string, string[]> = {};
-	private cachedStashData: Record<string, StashMetadata> = {};
+	private cachedArchives: ArchiveEntry[] = [];
 	private cachedGitStatus: GitStatusMap = new Map();
 	private cachedChanges: ChangesSnapshot = emptyChangesSnapshot();
 	private cachedChangesError: string | undefined;
@@ -84,7 +85,6 @@ export class ChangelistWorkspace implements vscode.Disposable {
 		this.gitCommonDir = repo.commonDir;
 		this.gitDir = repo.gitDir;
 		this.changelistStore = new ChangelistStore(this.gitRoot, this.gitCommonDir);
-		this.stashStore = new StashStore(this.gitRoot, this.gitCommonDir);
 		this.headContentProvider = headContentProvider;
 		this.indexContentProvider = indexContentProvider;
 		this.disposables.push(this._onDidChangeData);
@@ -121,9 +121,9 @@ export class ChangelistWorkspace implements vscode.Disposable {
 		return this.cachedChangesError;
 	}
 
-	/** Active and hidden changelists only; shared by the list badge and repository column. */
+	/** Active changelists only; shared by the list badge and repository column. */
 	getChangelistCount(): number {
-		return Object.keys(this.cachedChangelists).length + Object.keys(this.cachedStashData).length;
+		return Object.keys(this.cachedChangelists).length;
 	}
 
 	/** Whether changelists sharing a name prefix fold under a group header. */
@@ -139,8 +139,16 @@ export class ChangelistWorkspace implements vscode.Disposable {
 		return Object.keys(this.cachedChangelists);
 	}
 
-	getStashedChangelists(): { name: string; metadata: StashMetadata }[] {
-		return Object.entries(this.cachedStashData).map(([name, metadata]) => ({ name, metadata }));
+	getArchives(): readonly ArchiveEntry[] {
+		return this.cachedArchives;
+	}
+
+	getArchive(name: string): ArchiveEntry | undefined {
+		return this.cachedArchives.find(entry => entry.name === name);
+	}
+
+	getArchiveFile(archiveName: string, filePath: string): ArchiveFileEntry | undefined {
+		return this.getArchive(archiveName)?.files.find(file => file.path === filePath);
 	}
 
 	hasUnassignedFiles(): boolean {
@@ -149,10 +157,6 @@ export class ChangelistWorkspace implements vscode.Disposable {
 
 	getChangelistStore(): ChangelistStore {
 		return this.changelistStore;
-	}
-
-	getStashStore(): StashStore {
-		return this.stashStore;
 	}
 
 	getGitRoot(): string {
@@ -172,37 +176,51 @@ export class ChangelistWorkspace implements vscode.Disposable {
 	getGroupRefs(): GroupRef[] {
 		const changelists = this.orderedChangelistNames()
 			.map((name): GroupRef => ({ repoRoot: this.gitRoot, type: 'changelist', name }));
-		const stashes = Object.keys(this.cachedStashData)
-			.map((name): GroupRef => ({ repoRoot: this.gitRoot, type: 'stash', name }));
 		const unassigned: GroupRef[] = this.cachedUnassigned.length > 0
 			? [{ repoRoot: this.gitRoot, type: 'unassigned' }]
 			: [];
-		return [...changelists, ...stashes, ...unassigned];
+		const archives = this.cachedArchives
+			.map((entry): GroupRef => ({ repoRoot: this.gitRoot, type: 'archive', name: entry.name }));
+		return [...changelists, ...unassigned, ...archives];
 	}
 
 	getGroupFiles(group: GroupRef): readonly string[] {
 		switch (group.type) {
 			case 'changelist': return this.cachedChangelists[group.name] ?? [];
-			case 'stash': return this.cachedStashData[group.name]?.files ?? [];
+			case 'archive': return this.getArchive(group.name)?.files.map(file => file.path) ?? [];
 			case 'unassigned': return this.cachedUnassigned;
 		}
 	}
 
-	/** Hidden changelists have no files on disk, so renames never apply to them. */
 	getGroupRenames(group: GroupRef): Map<string, string> {
-		if (group.type === 'stash') {
-			return new Map();
+		if (group.type === 'archive') {
+			const renames = new Map<string, string>();
+			for (const file of this.getArchive(group.name)?.files ?? []) {
+				if (file.renamedFrom) {
+					renames.set(file.path, file.renamedFrom);
+				}
+			}
+			return renames;
 		}
 		return groupedRenames(this.cachedRenames, this.getGroupFiles(group));
 	}
 
 	getVisibleFiles(group: GroupRef): string[] {
+		if (group.type === 'archive') {
+			return [...this.getGroupFiles(group)];
+		}
 		return visibleFiles(this.getGroupFiles(group), this.getGroupRenames(group));
 	}
 
 	getGroupLineStats(group: GroupRef): LineStats | undefined {
-		if (group.type === 'stash') {
-			return undefined;
+		if (group.type === 'archive') {
+			let additions = 0;
+			let deletions = 0;
+			for (const file of this.getArchive(group.name)?.files ?? []) {
+				additions += file.lineStats?.additions ?? 0;
+				deletions += file.lineStats?.deletions ?? 0;
+			}
+			return additions > 0 || deletions > 0 ? { additions, deletions } : undefined;
 		}
 		let additions = 0;
 		let deletions = 0;
@@ -214,6 +232,10 @@ export class ChangelistWorkspace implements vscode.Disposable {
 			}
 		}
 		return additions > 0 || deletions > 0 ? { additions, deletions } : undefined;
+	}
+
+	getArchiveFileLineStats(archiveName: string, filePath: string): LineStats | undefined {
+		return this.getArchiveFile(archiveName, filePath)?.lineStats;
 	}
 
 	getFileLineStats(filePath: string): LineStats | undefined {
@@ -232,6 +254,10 @@ export class ChangelistWorkspace implements vscode.Disposable {
 	}
 
 	getGroupStagingSummary(group: GroupRef): StagingSummary {
+		if (group.type === 'archive') {
+			const total = this.getVisibleFiles(group).length;
+			return { total, staged: 0, partial: 0, unstaged: 0, conflicts: 0 };
+		}
 		return summarizeStaging(
 			this.getVisibleFiles(group),
 			this.getGroupRenames(group),
@@ -276,7 +302,7 @@ export class ChangelistWorkspace implements vscode.Disposable {
 			return;
 		}
 		try {
-			await this.changelistStore.addFilesLocked(targetChangelist, filePaths, this.stashStore);
+			await this.changelistStore.addFilesLocked(targetChangelist, filePaths);
 		} catch (e: unknown) {
 			const msg = e instanceof Error ? e.message : String(e);
 			vscode.window.showErrorMessage(`git-cl: ${msg}`);
@@ -304,11 +330,18 @@ export class ChangelistWorkspace implements vscode.Disposable {
 		const token = ++this.refreshToken;
 		const gitRoot = this.gitRoot;
 		const changelistStore = this.changelistStore;
-		const stashStore = this.stashStore;
 		const isStale = () => token !== this.refreshToken;
 
 		changelistStore.load();
-		stashStore.load();
+		const archivesPromise = listArchiveEntries(
+			gitRoot,
+			this.archiveCache,
+			message => this.logDiagnostic(message)
+		).catch((err: unknown) => {
+			const msg = err instanceof Error ? err.message : String(err);
+			this.logDiagnostic(`Failed to read archive branches: ${msg}`);
+			return this.cachedArchives;
+		});
 
 		let gitStatus: GitStatusMap;
 		let renames = new Map<string, string>();
@@ -329,15 +362,19 @@ export class ChangelistWorkspace implements vscode.Disposable {
 			return;
 		}
 
+		const archives = await archivesPromise;
+		if (isStale()) {
+			return;
+		}
+
 		const changelists = changelistStore.getAll();
-		const stashData = stashStore.getAll();
 		const assignedFiles = new Set<string>();
 		for (const files of Object.values(changelists)) {
 			for (const f of files) {
 				assignedFiles.add(f);
 			}
 		}
-		const unassigned = unassignedFiles(gitStatus.keys(), assignedFiles, stashStore.getStashedFiles());
+		const unassigned = unassignedFiles(gitStatus.keys(), assignedFiles);
 
 		const allActiveFiles = [...assignedFiles, ...unassigned];
 		const untracked = allActiveFiles.filter(file => gitStatus.get(file) === '??');
@@ -361,7 +398,7 @@ export class ChangelistWorkspace implements vscode.Disposable {
 		const previousCaches = this.currentCaches();
 		const wasReady = this.ready;
 		this.cachedChangelists = changelists;
-		this.cachedStashData = stashData;
+		this.cachedArchives = archives;
 		this.cachedGitStatus = gitStatus;
 		this.cachedChanges = changes;
 		this.cachedChangesError = changesError;
@@ -387,7 +424,7 @@ export class ChangelistWorkspace implements vscode.Disposable {
 			changes: this.cachedChanges,
 			changesError: this.cachedChangesError,
 			changelists: this.cachedChangelists,
-			stashData: this.cachedStashData,
+			archives: this.cachedArchives,
 			renames: this.cachedRenames,
 			unassigned: this.cachedUnassigned,
 			lineStats: this.cachedLineStats,
@@ -414,8 +451,7 @@ export class ChangelistWorkspace implements vscode.Disposable {
 
 	private applySnapshot(previous: WorkspaceCaches, wasReady: boolean): void {
 		const previousCount = previous.gitStatus.size;
-		const previousChangelistCount =
-			Object.keys(previous.changelists).length + Object.keys(previous.stashData).length;
+		const previousChangelistCount = Object.keys(previous.changelists).length;
 		const counts = compareWorkspaceCaches(previous, this.currentCaches());
 		const summaryChanged = !wasReady ||
 			previousCount !== this.cachedGitStatus.size ||
@@ -547,7 +583,8 @@ export class ChangelistWorkspace implements vscode.Disposable {
 	}
 
 	private setupRepoWatchers(): void {
-		this.watchGitDir(this.gitCommonDir, ['cl.json', 'cl-stashes.json']);
+		this.watchGitDir(this.gitCommonDir, ['cl.json', 'packed-refs']);
+		this.watchRefsDirectory();
 		// A linked worktree keeps its own index and HEAD outside the common dir;
 		// watching the common dir there would miss every staged change in this checkout.
 		this.watchGitDir(this.gitDir, ['index', 'HEAD', 'logs/HEAD']);
@@ -563,6 +600,16 @@ export class ChangelistWorkspace implements vscode.Disposable {
 		treeWatcher.onDidCreate(() => this.debouncedRefresh());
 		treeWatcher.onDidDelete(() => this.debouncedRefresh());
 		this.repoWatchers.push(treeWatcher);
+	}
+
+	private watchRefsDirectory(): void {
+		const refsWatcher = vscode.workspace.createFileSystemWatcher(
+			new vscode.RelativePattern(vscode.Uri.file(path.join(this.gitCommonDir, 'refs')), '**')
+		);
+		refsWatcher.onDidChange(() => this.debouncedRefresh());
+		refsWatcher.onDidCreate(() => this.debouncedRefresh());
+		refsWatcher.onDidDelete(() => this.debouncedRefresh());
+		this.repoWatchers.push(refsWatcher);
 	}
 
 	private watchGitDir(gitDir: string, files: readonly string[]): void {

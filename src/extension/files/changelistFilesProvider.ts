@@ -12,6 +12,7 @@ import {
 	FILE_DRAG_MIME,
 	fileNodeIdentity,
 	folderContextValue,
+	formatArchiveFileDescription,
 	formatGroupDescription,
 	formatLineStats,
 	groupLabel,
@@ -63,17 +64,24 @@ export class ChangelistFilesProvider
 		}
 		const visibleCount = workspace.getVisibleFiles(selected).length;
 		const stats = workspace.getGroupLineStats(selected);
-		const summary = selected.type === 'stash'
-			? undefined
-			: workspace.getGroupStagingSummary(selected);
+		const repoLabel = this.workspaces.isMultiRepo()
+			? this.workspaces.getRepoLabel(selected.repoRoot)
+			: undefined;
+		if (selected.type === 'archive') {
+			const entry = workspace.getArchive(selected.name);
+			const detail = formatGroupDescription(visibleCount, stats, entry?.syncState);
+			treeView.title = groupLabel(selected);
+			treeView.description = [repoLabel, detail].filter((part): part is string => Boolean(part)).join(' · ');
+			treeView.message = visibleCount === 0 ? 'This archive has no files.' : undefined;
+			this.syncTitleActions(false, false);
+			return;
+		}
+		const summary = selected.type === 'changelist' ? workspace.getGroupStagingSummary(selected) : undefined;
 		const detail = summary && visibleCount > 0
 			? [formatStagingProgress(summary), formatLineStats(stats)]
 				.filter((part): part is string => Boolean(part))
 				.join(' · ')
-			: formatGroupDescription(visibleCount, stats, selected.type === 'stash' ? 'hidden' : undefined);
-		const repoLabel = this.workspaces.isMultiRepo()
-			? this.workspaces.getRepoLabel(selected.repoRoot)
-			: undefined;
+			: formatGroupDescription(visibleCount, stats);
 		treeView.title = groupLabel(selected);
 		treeView.description = [repoLabel, detail]
 			.filter((part): part is string => Boolean(part))
@@ -130,14 +138,24 @@ export class ChangelistFilesProvider
 				this.applyFileDecorations(item, workspace, element.filePath, element.renamedFrom);
 				return item;
 			}
-			case 'stashedFile': {
-				const uri = vscode.Uri.file(path.join(repoRoot, element.filePath));
-				const item = new vscode.TreeItem(uri);
+			case 'archiveFile': {
+				const archiveFile = workspace?.getArchiveFile(element.archiveName, element.filePath);
+				const item = new vscode.TreeItem(path.posix.basename(element.filePath), vscode.TreeItemCollapsibleState.None);
 				item.id = fileNodeIdentity(element);
-				item.contextValue = 'stashedFile';
-				item.description = this.fileDescription(workspace, element.filePath, undefined, false);
-				item.resourceUri = uri;
-				item.tooltip = `${element.filePath} [hidden]`;
+				item.contextValue = 'archiveFile';
+				item.description = archiveFile
+					? formatArchiveFileDescription(
+						element.filePath,
+						archiveFile.status,
+						archiveFile.lineStats,
+						archiveFile.renamedFrom,
+						workspace?.getViewMode() === 'list' ? dirname(element.filePath) : undefined
+					)
+					: undefined;
+				item.tooltip = archiveFile
+					? `${element.filePath} [${archiveFile.status}]${archiveFile.renamedFrom ? ` from ${archiveFile.renamedFrom}` : ''}`
+					: element.filePath;
+				item.command = this.openDiffCommand(element);
 				return item;
 			}
 			case 'folder': {
@@ -216,7 +234,7 @@ export class ChangelistFilesProvider
 	private openDiffCommand(node: ChangelistFileNode): vscode.Command {
 		return {
 			title: 'Open Diff',
-			command: 'git-cl.openFileDiff',
+			command: node.type === 'archiveFile' ? 'git-cl.openArchiveFileDiff' : 'git-cl.openFileDiff',
 			arguments: [node, { preview: true }],
 		};
 	}

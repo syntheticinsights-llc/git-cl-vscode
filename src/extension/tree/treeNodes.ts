@@ -1,6 +1,7 @@
 import * as path from 'path';
 import { collectFiles, dirname, FileTreeFolder } from '../../core/fileTree';
-import { StashMetadata } from '../../core/changelists/stashStore';
+import type { ArchiveEntry } from '../../core/changelists/archiveStore';
+import type { ArchiveFileStatus } from '../../core/changelists/archiveFiles';
 import { LineStats } from '../../core/git/untrackedStats';
 
 /** Custom MIME type shared between the files view (drag source) and changelists view (drop target). */
@@ -10,7 +11,7 @@ export const FILE_DRAG_MIME = 'application/vnd.code.tree.git-cl.files';
 export type GroupRef =
 	| { repoRoot: string; type: 'changelist'; name: string }
 	| { repoRoot: string; type: 'unassigned' }
-	| { repoRoot: string; type: 'stash'; name: string };
+	| { repoRoot: string; type: 'archive'; name: string };
 
 /** A visible changelist row; `prefix` is the nearest header it sits under, if any. */
 export interface ChangelistRowNode {
@@ -20,10 +21,25 @@ export interface ChangelistRowNode {
 	prefix?: string;
 }
 
-/** A changelist row, a hidden changelist row, or the Unassigned row. */
+/** One archived branch row under the Archived section. */
+export interface ArchiveRowNode {
+	type: 'archive';
+	repoRoot: string;
+	name: string;
+	entry: ArchiveEntry;
+}
+
+/** Collapsible section folding all archived branches; hidden when empty. */
+export interface ArchivedSectionNode {
+	type: 'archivedSection';
+	repoRoot: string;
+	archives: readonly ArchiveRowNode[];
+}
+
+/** A changelist row, an archived branch row, or the Unassigned row. */
 export type ChangelistEntryNode =
 	| ChangelistRowNode
-	| { type: 'stashedChangelist'; repoRoot: string; name: string; metadata: StashMetadata }
+	| ArchiveRowNode
 	| { type: 'unassignedSection'; repoRoot: string };
 
 /** Collapsible header folding changelists that share a name prefix; headers may nest. */
@@ -34,33 +50,39 @@ export interface ChangelistPrefixGroupNode {
 	members: readonly ChangelistGroupNode[];
 }
 
-/** Entries rendered inside one repository (flat, or folded into prefix groups). */
-export type ChangelistGroupNode = ChangelistEntryNode | ChangelistPrefixGroupNode;
+/** Entries rendered inside one repository (flat, inside prefix groups, or under Archived). */
+export type ChangelistGroupNode = ChangelistEntryNode | ChangelistPrefixGroupNode | ArchivedSectionNode;
 
 /** File and folder entries rendered in the Files view for the selected group. */
 export type ChangelistFileNode =
 	| { type: 'changelistFile'; repoRoot: string; filePath: string; changelistName: string; renamedFrom?: string }
 	| { type: 'unassignedFile'; repoRoot: string; filePath: string; renamedFrom?: string }
-	| { type: 'stashedFile'; repoRoot: string; filePath: string; stashName: string }
+	| { type: 'archiveFile'; repoRoot: string; filePath: string; archiveName: string; renamedFrom?: string }
 	| { type: 'folder'; repoRoot: string; owner: GroupRef; folder: FileTreeFolder; renames: ReadonlyMap<string, string> };
 
 export type TreeNode = ChangelistGroupNode | ChangelistFileNode;
 
 export function isEntryNode(node: TreeNode): node is ChangelistEntryNode {
 	return node.type === 'changelist' ||
-		node.type === 'stashedChangelist' ||
+		node.type === 'archive' ||
 		node.type === 'unassignedSection';
 }
 
-/** Entries a node stands for: itself, or every changelist beneath a prefix group. */
+/** Entries a node stands for: itself, every row of Archived, or every entry under a prefix group. */
 export function entriesOf(node: ChangelistGroupNode): readonly ChangelistEntryNode[] {
-	return node.type === 'prefixGroup' ? node.members.flatMap(entriesOf) : [node];
+	if (node.type === 'prefixGroup') {
+		return node.members.flatMap(entriesOf);
+	}
+	if (node.type === 'archivedSection') {
+		return node.archives;
+	}
+	return [node];
 }
 
 export function groupRefOf(node: ChangelistEntryNode): GroupRef {
 	switch (node.type) {
 		case 'changelist': return { repoRoot: node.repoRoot, type: 'changelist', name: node.name };
-		case 'stashedChangelist': return { repoRoot: node.repoRoot, type: 'stash', name: node.name };
+		case 'archive': return { repoRoot: node.repoRoot, type: 'archive', name: node.name };
 		case 'unassignedSection': return { repoRoot: node.repoRoot, type: 'unassigned' };
 	}
 }
@@ -79,7 +101,7 @@ export {
 export function groupLabel(ref: GroupRef): string {
 	switch (ref.type) {
 		case 'changelist': return ref.name;
-		case 'stash': return ref.name;
+		case 'archive': return ref.name;
 		case 'unassigned': return 'Unassigned';
 	}
 }
@@ -88,7 +110,7 @@ export function folderContextValue(owner: GroupRef): string {
 	switch (owner.type) {
 		case 'changelist': return 'changelistFolder';
 		case 'unassigned': return 'unassignedFolder';
-		case 'stash': return 'stashedFolder';
+		case 'archive': return 'archiveFolder';
 	}
 }
 
@@ -116,8 +138,8 @@ export function fileNodeFor(owner: GroupRef, filePath: string, renamedFrom?: str
 			return { type: 'changelistFile', repoRoot: owner.repoRoot, filePath, changelistName: owner.name, renamedFrom };
 		case 'unassigned':
 			return { type: 'unassignedFile', repoRoot: owner.repoRoot, filePath, renamedFrom };
-		case 'stash':
-			return { type: 'stashedFile', repoRoot: owner.repoRoot, filePath, stashName: owner.name };
+		case 'archive':
+			return { type: 'archiveFile', repoRoot: owner.repoRoot, filePath, archiveName: owner.name, renamedFrom };
 	}
 }
 
@@ -143,6 +165,22 @@ export function formatGroupDescription(fileCount: number, stats?: LineStats, suf
 	const countText = `${fileCount} ${fileCount === 1 ? 'file' : 'files'}`;
 	const parts = [countText, formatLineStats(stats), suffix].filter((p): p is string => Boolean(p));
 	return parts.join(' · ');
+}
+
+export function formatArchiveFileDescription(
+	filePath: string,
+	status: ArchiveFileStatus,
+	stats: LineStats | undefined,
+	renamedFrom?: string,
+	folderHint?: string
+): string | undefined {
+	const parts = [
+		folderHint,
+		status,
+		renamedFrom ? renameDescription(filePath, renamedFrom) : undefined,
+		formatLineStats(stats),
+	].filter((p): p is string => Boolean(p));
+	return parts.join(' · ') || undefined;
 }
 
 export function formatPrefixGroupDescription(

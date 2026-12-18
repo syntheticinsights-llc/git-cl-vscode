@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { HeadContentProvider, HEAD_SCHEME } from '../diff/headContentProvider';
 import { IndexContentProvider, INDEX_SCHEME } from '../diff/indexContentProvider';
+import { ArchiveRefContentProvider, GIT_CL_REF_SCHEME } from '../diff/refContentProvider';
 import { detectRepos, findRepoForPath, onDidChangeRepos, RepoRef } from './workspaceRepos';
 import { ChangelistWorkspace, WorkspaceDataChange } from './changelistWorkspace';
 import { ChangelistViewSettings, ViewSettingsChange } from './changelistViewSettings';
@@ -41,6 +42,7 @@ export class ChangelistWorkspaces implements vscode.Disposable {
 	private readonly subscriptions: vscode.Disposable[] = [];
 	private readonly headContentProvider: HeadContentProvider;
 	private readonly indexContentProvider: IndexContentProvider;
+	private readonly archiveRefContentProvider: ArchiveRefContentProvider;
 	private readonly selection: GroupSelection;
 	private readonly settings: ChangelistViewSettings;
 	private syncTimer: ReturnType<typeof setTimeout> | undefined;
@@ -62,6 +64,7 @@ export class ChangelistWorkspaces implements vscode.Disposable {
 		this.settings = new ChangelistViewSettings();
 		this.headContentProvider = new HeadContentProvider(outputChannel);
 		this.indexContentProvider = new IndexContentProvider(outputChannel);
+		this.archiveRefContentProvider = new ArchiveRefContentProvider(outputChannel);
 		this.subscriptions.push(
 			this._onDidChangeData,
 			this._onDidChangeActiveRepository,
@@ -71,6 +74,7 @@ export class ChangelistWorkspaces implements vscode.Disposable {
 			this.settings.onDidChange(change => this.handleSettingsChange(change)),
 			vscode.workspace.registerTextDocumentContentProvider(HEAD_SCHEME, this.headContentProvider),
 			vscode.workspace.registerTextDocumentContentProvider(INDEX_SCHEME, this.indexContentProvider),
+			vscode.workspace.registerTextDocumentContentProvider(GIT_CL_REF_SCHEME, this.archiveRefContentProvider),
 			onDidChangeRepos(() => this.scheduleSyncRepos())
 		);
 		for (const repo of initialRepos) {

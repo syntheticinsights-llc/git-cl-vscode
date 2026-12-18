@@ -10,16 +10,25 @@ export function prefixGroupKey(repoRoot: string, prefix: string): string {
 	return `${repoRoot}::group:${prefix}`;
 }
 
+/** Stable key for the Archived section header. */
+export function archivedSectionKey(repoRoot: string): string {
+	return `${repoRoot}::archived`;
+}
+
 /** Stable key for a folder row, shared by its tree item id and expansion memory. */
 export function folderNodeKey(owner: GroupRef, folderPath: string): string {
 	return `${groupRefKey(owner)}::folder:${folderPath}`;
 }
 
-/** Stable identity for a list row or prefix header, matching its tree item id. */
+/** Stable identity for a list row, prefix header or Archived section, matching its tree item id. */
 export function listNodeKey(node: ChangelistGroupNode): string {
-	return node.type === 'prefixGroup'
-		? prefixGroupKey(node.repoRoot, node.prefix)
-		: groupRefKey(nodeRepoRef(node));
+	if (node.type === 'prefixGroup') {
+		return prefixGroupKey(node.repoRoot, node.prefix);
+	}
+	if (node.type === 'archivedSection') {
+		return archivedSectionKey(node.repoRoot);
+	}
+	return groupRefKey(nodeRepoRef(node));
 }
 
 /** Stable identity for a file or folder row, matching its tree item id. */
@@ -29,8 +38,8 @@ export function fileNodeIdentity(node: ChangelistFileNode): string {
 			return `${node.repoRoot}::cl:${node.changelistName}:${node.filePath}`;
 		case 'unassignedFile':
 			return `${node.repoRoot}::unassigned:${node.filePath}`;
-		case 'stashedFile':
-			return `${node.repoRoot}::stash:${node.stashName}:${node.filePath}`;
+		case 'archiveFile':
+			return `${node.repoRoot}::archive:${node.archiveName}:${node.filePath}`;
 		case 'folder':
 			return folderNodeKey(node.owner, node.folder.path);
 	}
@@ -41,7 +50,7 @@ export function serializeGroupRef(ref: GroupRef): string {
 	switch (ref.type) {
 		case 'changelist': return `cl:${ref.name}`;
 		case 'unassigned': return 'unassigned';
-		case 'stash': return `stash:${ref.name}`;
+		case 'archive': return `archive:${ref.name}`;
 	}
 }
 
@@ -52,8 +61,8 @@ export function parseGroupRef(repoRoot: string, raw: string): GroupRef | undefin
 	if (raw.startsWith('cl:')) {
 		return { repoRoot, type: 'changelist', name: raw.slice(3) };
 	}
-	if (raw.startsWith('stash:')) {
-		return { repoRoot, type: 'stash', name: raw.slice(6) };
+	if (raw.startsWith('archive:')) {
+		return { repoRoot, type: 'archive', name: raw.slice(8) };
 	}
 	return undefined;
 }
@@ -65,10 +74,10 @@ export function sameGroupRef(a: GroupRef | undefined, b: GroupRef | undefined): 
 	return groupRefKey(a) === groupRefKey(b);
 }
 
-function nodeRepoRef(node: Exclude<ChangelistGroupNode, { type: 'prefixGroup' }>): GroupRef {
+function nodeRepoRef(node: Exclude<ChangelistGroupNode, { type: 'prefixGroup' } | { type: 'archivedSection' }>): GroupRef {
 	switch (node.type) {
 		case 'changelist': return { repoRoot: node.repoRoot, type: 'changelist', name: node.name };
-		case 'stashedChangelist': return { repoRoot: node.repoRoot, type: 'stash', name: node.name };
+		case 'archive': return { repoRoot: node.repoRoot, type: 'archive', name: node.name };
 		case 'unassignedSection': return { repoRoot: node.repoRoot, type: 'unassigned' };
 	}
 }

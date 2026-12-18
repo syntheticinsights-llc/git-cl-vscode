@@ -1,7 +1,8 @@
 import { groupBySharedPrefix, PrefixGroupNode } from '../../core/changelists/prefixGrouping';
-import { StashMetadata } from '../../core/changelists/stashStore';
+import type { ArchiveEntry } from '../../core/changelists/archiveStore';
 import {
-	ChangelistEntryNode,
+	ArchiveRowNode,
+	ArchivedSectionNode,
 	ChangelistGroupNode,
 	ChangelistPrefixGroupNode,
 	ChangelistRowNode,
@@ -11,28 +12,35 @@ import {
 export interface ChangelistListData {
 	readonly repoRoot: string;
 	readonly changelistNames: readonly string[];
-	readonly stashedChangelists: readonly { name: string; metadata: StashMetadata }[];
+	readonly archives: readonly ArchiveEntry[];
 	readonly hasUnassigned: boolean;
 	readonly groupByPrefix: boolean;
 }
 
-/** Builds the Changelists view rows for one repository, folding active names when grouping is on. */
+/** Builds the Changelists view rows for one repository: active, Unassigned, then Archived. */
 export function buildChangelistGroupNodes(data: ChangelistListData): ChangelistGroupNode[] {
 	const changelists = data.changelistNames
 		.map((name): ChangelistRowNode => ({ type: 'changelist', repoRoot: data.repoRoot, name }));
 	const activeNodes: ChangelistGroupNode[] = data.groupByPrefix
 		? groupActiveChangelists(changelists, data.repoRoot)
 		: changelists;
-	const stashedNodes: ChangelistEntryNode[] = data.stashedChangelists
-		.map(({ name, metadata }) => ({
-			type: 'stashedChangelist',
-			repoRoot: data.repoRoot,
-			name,
-			metadata,
-		}));
-	const nodes: ChangelistGroupNode[] = [...activeNodes, ...stashedNodes];
+	const nodes: ChangelistGroupNode[] = [...activeNodes];
 	if (data.hasUnassigned) {
 		nodes.push({ type: 'unassignedSection', repoRoot: data.repoRoot });
+	}
+	if (data.archives.length > 0) {
+		const archives = data.archives.map((entry): ArchiveRowNode => ({
+			type: 'archive',
+			repoRoot: data.repoRoot,
+			name: entry.name,
+			entry,
+		}));
+		const section: ArchivedSectionNode = {
+			type: 'archivedSection',
+			repoRoot: data.repoRoot,
+			archives,
+		};
+		nodes.push(section);
 	}
 	return nodes;
 }
@@ -81,6 +89,8 @@ export function reconcileGroupNodes(
 			oldByKey.set(listNodeKey(node), node);
 			if (node.type === 'prefixGroup') {
 				collect(node.members);
+			} else if (node.type === 'archivedSection') {
+				collect(node.archives);
 			}
 		}
 	};
@@ -96,11 +106,19 @@ export function reconcileGroupNodes(
 			}
 			return { ...node, members };
 		}
+		if (node.type === 'archivedSection') {
+			const archives = node.archives.map(reuse) as ArchiveRowNode[];
+			if (old?.type === 'archivedSection') {
+				old.archives = archives;
+				return old;
+			}
+			return { ...node, archives };
+		}
 		if (!old) {
 			return node;
 		}
-		if (node.type === 'stashedChangelist' && old.type === 'stashedChangelist') {
-			old.metadata = node.metadata;
+		if (node.type === 'archive' && old.type === 'archive') {
+			old.entry = node.entry;
 		} else if (node.type === 'changelist' && old.type === 'changelist') {
 			if (node.prefix === undefined) {
 				delete old.prefix;
@@ -112,4 +130,26 @@ export function reconcileGroupNodes(
 	};
 
 	return next.map(reuse);
+}
+
+/** Hover text for an archived branch, naming only the refs that actually exist. */
+export function formatArchiveTooltip(entry: ArchiveEntry): string {
+	const lines: string[] = [];
+	if (entry.sourceBranch) {
+		lines.push(`Source branch: ${entry.sourceBranch}`);
+	}
+	lines.push(`Archived: ${formatArchiveTimestamp(entry.timestamp)}`);
+	if (entry.localSha) {
+		lines.push(`Branch: refs/heads/git-cl/${entry.name}`);
+	}
+	if (entry.remoteSha && entry.remote) {
+		lines.push(`Remote: ${entry.remote} (refs/remotes/${entry.remote}/git-cl/${entry.name})`);
+	}
+	lines.push(`State: ${entry.syncState}`);
+	return lines.join('\n');
+}
+
+function formatArchiveTimestamp(timestamp: string): string {
+	const date = new Date(timestamp);
+	return Number.isNaN(date.getTime()) ? (timestamp || 'unknown time') : date.toLocaleString();
 }

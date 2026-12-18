@@ -1,7 +1,5 @@
 import { ChangelistStore } from '../../core/changelists/changelistStore';
 import { getGitStatus } from '../../core/git/gitUtils';
-import { assertNotHidden } from '../../core/changelists/hiddenChangelists';
-import { StashStore } from '../../core/changelists/stashStore';
 import { CliCommand, CliExit, OptionValues, print, printError, Repository } from '../command';
 
 export const pruneCommand: CliCommand = {
@@ -31,10 +29,7 @@ async function pruneChangelists({ gitRoot, gitCommonDir }: Repository, flags: Op
 	}
 
 	const isDryRun = flags['dry-run'] === true;
-	const stashStore = new StashStore(gitRoot, gitCommonDir);
 	const messages = await new ChangelistStore(gitRoot, gitCommonDir).update(store => {
-		stashStore.load();
-		assertNotHidden(names, stashStore);
 		const unknownNames = names.filter(name => !store.getNames().includes(name));
 		const unchanged = store.findUnchangedFiles(
 			gitStatus,

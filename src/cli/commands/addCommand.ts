@@ -1,7 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { ChangelistStore, resolveRepoPath } from '../../core/changelists/changelistStore';
-import { StashStore } from '../../core/changelists/stashStore';
 import { CliCommand, OptionValues, print, Repository } from '../command';
 
 export const addCommand: CliCommand = {
@@ -30,7 +29,7 @@ async function addFiles({ gitRoot, gitCommonDir }: Repository, _flags: OptionVal
 	});
 
 	const store = new ChangelistStore(gitRoot, gitCommonDir);
-	await store.addFilesLocked(name, files, new StashStore(gitRoot, gitCommonDir));
+	await store.addFilesLocked(name, files);
 	print(`Added to '${name}': [${files.map(file => `'${file}'`).join(', ')}]`);
 	return 0;
 }

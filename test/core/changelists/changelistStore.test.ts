@@ -3,7 +3,6 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { ChangelistStore, validateChangelistName, sanitizeFilePath, resolveRepoPath } from '../../../src/core/changelists/changelistStore';
-import { StashMetadata, StashStore } from '../../../src/core/changelists/stashStore';
 
 const failingWrite = vi.hoisted(() => ({ enabled: false }));
 
@@ -82,7 +81,7 @@ describe('validateChangelistName', () => {
 		expect(validateChangelistName('...')).toContain('only dots');
 	});
 
-	it('accepts dot-prefixed (hidden-style) names', () => {
+	it('accepts dot-prefixed names', () => {
 		expect(validateChangelistName('.hidden')).toBeNull();
 		expect(validateChangelistName('.config')).toBeNull();
 	});
@@ -370,56 +369,11 @@ describe('ChangelistStore', () => {
 			expect(() => store.addFiles('feat', ['../secret'])).toThrow('traversal');
 		});
 
-		it('rejects files in stashed changelists', () => {
-			const stashStore = {
-				getNames: () => ['stashed'],
-				getAll: () => ({ stashed: { files: ['src/stashed.ts'] } as StashMetadata }),
-			};
-			expect(() =>
-				store.addFiles('feat', ['src/stashed.ts'], stashStore)
-			).toThrow('belongs to changelist "stashed"');
-		});
-
-		it('allows adding when stash store has no conflicts', () => {
-			const stashStore = {
-				getNames: () => ['stashed'],
-				getAll: () => ({ stashed: { files: ['other-file.ts'] } as StashMetadata }),
-			};
-			store.addFiles('feat', ['src/a.ts'], stashStore);
-			expect(store.getFiles('feat')).toEqual(['src/a.ts']);
-		});
 	});
 
 	describe('addFilesLocked', () => {
-		let staleStashStore: StashStore;
-
-		beforeEach(() => {
-			staleStashStore = new StashStore(tmpDir);
-			staleStashStore.load();
-			const writer = new StashStore(tmpDir);
-			writer.setStash('hidden', {
-				stash_ref: 'stash@{0}',
-				stash_message: 'git-cl-stash:hidden:2026-01-01T00:00:00Z',
-				files: ['src/hidden.ts'],
-				timestamp: '2026-01-01T00:00:00Z',
-				source_branch: 'main',
-				file_categories: { unstaged_changes: ['src/hidden.ts'], staged_additions: [], untracked: [], deleted: [] },
-			});
-			writer.save();
-		});
-
-		it('rejects a hidden target changelist known only on disk', async () => {
-			await expect(store.addFilesLocked('hidden', ['src/a.ts'], staleStashStore)).rejects.toThrow('is hidden by the user');
-			expect(fs.existsSync(store.getFilePath())).toBe(false);
-		});
-
-		it('rejects files of a hidden changelist known only on disk', async () => {
-			await expect(store.addFilesLocked('feat', ['src/hidden.ts'], staleStashStore)).rejects.toThrow('belongs to changelist "hidden"');
-			expect(fs.existsSync(store.getFilePath())).toBe(false);
-		});
-
-		it('adds files that belong to no hidden changelist', async () => {
-			await store.addFilesLocked('feat', ['src/a.ts'], staleStashStore);
+		it('adds files under the lock and reloads them on disk', async () => {
+			await store.addFilesLocked('feat', ['src/a.ts']);
 			const reloaded = new ChangelistStore(tmpDir);
 			reloaded.load();
 			expect(reloaded.getFiles('feat')).toEqual(['src/a.ts']);

@@ -4,6 +4,7 @@ import {
 	getGitRoot,
 	getGitStatus,
 	getGitStatusSnapshot,
+	parseNumstatZ,
 	parsePorcelainStatus,
 	gitAdd,
 	gitReset,
@@ -12,15 +13,8 @@ import {
 	gitRemoveFromIndex,
 	gitCommit,
 	gitDiff,
-	gitStashPush,
-	gitStashDrop,
-	gitStashPop,
-	gitStashList,
 	getWorkingTreeLineStats,
 	getCurrentBranch,
-	gitCheckoutBranch,
-	gitBranchExists,
-	gitCheckoutExistingBranch,
 } from '../../../src/core/git/gitUtils';
 
 // Mock child_process.execFile
@@ -34,6 +28,19 @@ const mockedExecFile = vi.mocked(childProcess.execFile);
 function mockExecSuccess(stdout: string) {
 	mockedExecFile.mockImplementation((_cmd, _args, _opts, callback) => {
 		(callback as Function)(null, stdout, '');
+		return {} as any;
+	});
+}
+
+function mockExecSequence(...steps: Array<{ stdout?: string; error?: string }>) {
+	let call = 0;
+	mockedExecFile.mockImplementation((_cmd, _args, _opts, callback) => {
+		const step = steps[Math.min(call++, steps.length - 1)];
+		if (step.error) {
+			(callback as Function)(new Error(step.error), '', step.error);
+		} else {
+			(callback as Function)(null, step.stdout ?? '', '');
+		}
 		return {} as any;
 	});
 }
@@ -212,7 +219,7 @@ describe('gitCheckout', () => {
 		await gitCheckout(['a.ts'], '/project');
 		expect(mockedExecFile).toHaveBeenCalledWith(
 			'git',
-			['checkout', 'HEAD', '--', 'a.ts'],
+			['--literal-pathspecs', 'checkout', 'HEAD', '--', 'a.ts'],
 			expect.objectContaining({ cwd: '/project' }),
 			expect.any(Function)
 		);
@@ -238,7 +245,7 @@ describe('getHeadFiles', () => {
 		expect(result).toEqual(new Set(['a.ts', 'dir/b.ts']));
 		expect(mockedExecFile).toHaveBeenCalledWith(
 			'git',
-			['--no-optional-locks', 'ls-tree', '-r', '--name-only', '-z', 'HEAD', '--', 'a.ts', 'dir/b.ts', 'new.ts'],
+			['--no-optional-locks', '--literal-pathspecs', 'ls-tree', '-r', '--name-only', '-z', 'HEAD', '--', 'a.ts', 'dir/b.ts', 'new.ts'],
 			expect.objectContaining({ cwd: '/project' }),
 			expect.any(Function)
 		);
@@ -247,6 +254,11 @@ describe('getHeadFiles', () => {
 	it('returns empty set when HEAD is unborn', async () => {
 		mockExecError('fatal: Not a valid object name HEAD');
 		expect(await getHeadFiles(['a.ts'], '/project')).toEqual(new Set());
+	});
+
+	it('throws when ls-tree fails after HEAD was confirmed', async () => {
+		mockExecSequence({ error: 'fatal: bad tree' }, { stdout: 'abc123\n' });
+		await expect(getHeadFiles(['a.ts'], '/project')).rejects.toThrow('git ls-tree failed');
 	});
 
 	it('does nothing for empty file list', async () => {
@@ -263,7 +275,7 @@ describe('gitRemoveFromIndex', () => {
 		await gitRemoveFromIndex(['new.ts', 'intent.ts'], '/project');
 		expect(mockedExecFile).toHaveBeenCalledWith(
 			'git',
-			['rm', '--cached', '-f', '--ignore-unmatch', '--', 'new.ts', 'intent.ts'],
+			['--literal-pathspecs', 'rm', '--cached', '-f', '--ignore-unmatch', '--', 'new.ts', 'intent.ts'],
 			expect.objectContaining({ cwd: '/project' }),
 			expect.any(Function)
 		);
@@ -348,101 +360,6 @@ describe('gitDiff', () => {
 	});
 });
 
-// ── gitStashPush ────────────────────────────────────────────────────────────
-
-describe('gitStashPush', () => {
-	it('calls git stash push with message', async () => {
-		mockExecSuccess('');
-		await gitStashPush('my-stash', '/project');
-		expect(mockedExecFile).toHaveBeenCalledWith(
-			'git',
-			['stash', 'push', '-m', 'my-stash'],
-			expect.objectContaining({ cwd: '/project' }),
-			expect.any(Function)
-		);
-	});
-
-	it('includes files when specified', async () => {
-		mockExecSuccess('');
-		await gitStashPush('msg', '/project', ['a.ts', 'b.ts']);
-		expect(mockedExecFile).toHaveBeenCalledWith(
-			'git',
-			['stash', 'push', '-m', 'msg', '--', 'a.ts', 'b.ts'],
-			expect.objectContaining({ cwd: '/project' }),
-			expect.any(Function)
-		);
-	});
-
-	it('adds --include-untracked when requested', async () => {
-		mockExecSuccess('');
-		await gitStashPush('msg', '/project', ['a.ts'], { includeUntracked: true });
-		expect(mockedExecFile).toHaveBeenCalledWith(
-			'git',
-			['stash', 'push', '-m', 'msg', '--include-untracked', '--', 'a.ts'],
-			expect.objectContaining({ cwd: '/project' }),
-			expect.any(Function)
-		);
-	});
-});
-
-// ── gitStashDrop ────────────────────────────────────────────────────────────
-
-describe('gitStashDrop', () => {
-	it('calls git stash drop with ref', async () => {
-		mockExecSuccess('');
-		await gitStashDrop('stash@{0}', '/project');
-		expect(mockedExecFile).toHaveBeenCalledWith(
-			'git',
-			['stash', 'drop', 'stash@{0}'],
-			expect.objectContaining({ cwd: '/project' }),
-			expect.any(Function)
-		);
-	});
-});
-
-// ── gitStashPop ─────────────────────────────────────────────────────────────
-
-describe('gitStashPop', () => {
-	it('calls git stash pop with ref', async () => {
-		mockExecSuccess('');
-		await gitStashPop('stash@{1}', '/project');
-		expect(mockedExecFile).toHaveBeenCalledWith(
-			'git',
-			['stash', 'pop', 'stash@{1}'],
-			expect.objectContaining({ cwd: '/project' }),
-			expect.any(Function)
-		);
-	});
-});
-
-// ── gitStashList ────────────────────────────────────────────────────────────
-
-describe('gitStashList', () => {
-	it('parses stash list entries', async () => {
-		mockExecSuccess(
-			'stash@{0}: On main: git-cl-stash:feature:2026-01-01\n' +
-			'stash@{1}: On main: some other stash\n'
-		);
-		const entries = await gitStashList('/project');
-		expect(entries).toEqual([
-			{ ref: 'stash@{0}', message: 'On main: git-cl-stash:feature:2026-01-01' },
-			{ ref: 'stash@{1}', message: 'On main: some other stash' },
-		]);
-	});
-
-	it('returns empty array for no stashes', async () => {
-		mockExecSuccess('');
-		const entries = await gitStashList('/project');
-		expect(entries).toEqual([]);
-	});
-
-	it('returns empty array on error', async () => {
-		mockExecError('fatal: no stash entries');
-		const entries = await gitStashList('/project');
-		expect(entries).toEqual([]);
-	});
-});
-
 // ── getCurrentBranch ────────────────────────────────────────────────────────
 
 describe('getCurrentBranch', () => {
@@ -462,63 +379,6 @@ describe('getCurrentBranch', () => {
 		mockExecSuccess('');
 		const branch = await getCurrentBranch('/project');
 		expect(branch).toBeNull();
-	});
-});
-
-// ── gitCheckoutBranch ───────────────────────────────────────────────────────
-
-describe('gitCheckoutBranch', () => {
-	it('creates and switches to new branch', async () => {
-		mockExecSuccess('');
-		await gitCheckoutBranch('feature', '/project');
-		expect(mockedExecFile).toHaveBeenCalledWith(
-			'git',
-			['checkout', '-b', 'feature'],
-			expect.objectContaining({ cwd: '/project' }),
-			expect.any(Function)
-		);
-	});
-
-	it('creates branch from specified base', async () => {
-		mockExecSuccess('');
-		await gitCheckoutBranch('feature', '/project', 'main');
-		expect(mockedExecFile).toHaveBeenCalledWith(
-			'git',
-			['checkout', '-b', 'feature', 'main'],
-			expect.objectContaining({ cwd: '/project' }),
-			expect.any(Function)
-		);
-	});
-});
-
-// ── gitBranchExists ─────────────────────────────────────────────────────────
-
-describe('gitBranchExists', () => {
-	it('returns true when branch exists', async () => {
-		mockExecSuccess('abc123\n');
-		const exists = await gitBranchExists('main', '/project');
-		expect(exists).toBe(true);
-	});
-
-	it('returns false when branch does not exist', async () => {
-		mockExecError('fatal: not a valid object name');
-		const exists = await gitBranchExists('nonexistent', '/project');
-		expect(exists).toBe(false);
-	});
-});
-
-// ── gitCheckoutExistingBranch ───────────────────────────────────────────────
-
-describe('gitCheckoutExistingBranch', () => {
-	it('switches to existing branch', async () => {
-		mockExecSuccess('');
-		await gitCheckoutExistingBranch('main', '/project');
-		expect(mockedExecFile).toHaveBeenCalledWith(
-			'git',
-			['checkout', 'main'],
-			expect.objectContaining({ cwd: '/project' }),
-			expect.any(Function)
-		);
 	});
 });
 
@@ -546,5 +406,32 @@ describe('getWorkingTreeLineStats', () => {
 		mockExecSuccess('1\t0\tweird\tname.txt\0');
 		const stats = await getWorkingTreeLineStats('/project');
 		expect([...stats.keys()]).toEqual(['weird\tname.txt']);
+	});
+});
+
+describe('parseNumstatZ', () => {
+	it('keeps tabs inside paths and records renames under their new path', () => {
+		const output = [
+			'3\t1\tdir/a\tb.txt',
+			'0\t0\t',
+			'old name.txt',
+			'new name.txt',
+			'2\t0\t',
+			'copied-source.txt',
+			'copied-target.txt',
+		].join('\0') + '\0';
+		const stats = parseNumstatZ(output);
+		expect(stats.get('dir/a\tb.txt')).toEqual({ additions: 3, deletions: 1 });
+		expect(stats.get('new name.txt')).toEqual({ additions: 0, deletions: 0 });
+		expect(stats.has('old name.txt')).toBe(false);
+		expect(stats.get('copied-target.txt')).toEqual({ additions: 2, deletions: 0 });
+	});
+
+	it('marks binary entries without numeric counts as undefined', () => {
+		const stats = parseNumstatZ('-\t-\timage.bin\0-\t-\t\0old.bin\0new.bin\0');
+		expect(stats.has('image.bin')).toBe(true);
+		expect(stats.get('image.bin')).toBeUndefined();
+		expect(stats.has('new.bin')).toBe(true);
+		expect(stats.get('new.bin')).toBeUndefined();
 	});
 });

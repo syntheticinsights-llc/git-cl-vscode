@@ -80,8 +80,7 @@ async function appendWorkspaceStatus(
 	const gitRoot = workspace.getGitRoot();
 	const store = workspace.getChangelistStore();
 	store.load();
-	const stashStore = workspace.getStashStore();
-	stashStore.load();
+	const archives = workspace.getArchives();
 
 	let gitStatusMap: Map<string, string>;
 	try {
@@ -92,9 +91,7 @@ async function appendWorkspaceStatus(
 	}
 
 	const changelists = store.getAll();
-	const stashData = stashStore.getAll();
 	const activeNames = Object.keys(changelists);
-	const stashedNames = Object.keys(stashData);
 
 	const headerSuffix = includeRepoLabel ? ` — ${workspaces.getRepoLabel(gitRoot)}` : '';
 	outputChannel.appendLine(`${BOLD}=== git-cl status${headerSuffix} ===${RESET}`);
@@ -126,28 +123,25 @@ async function appendWorkspaceStatus(
 		outputChannel.appendLine('');
 	}
 
-	// Stashed changelists section
-	if (stashedNames.length > 0) {
-		outputChannel.appendLine(`${BOLD}Stashed Changelists:${RESET}`);
+	// Archived branches section
+	if (archives.length > 0) {
+		outputChannel.appendLine(`${BOLD}Archived Changelists:${RESET}`);
 		outputChannel.appendLine('');
-
-		for (const name of stashedNames) {
-			const meta = stashData[name];
-			const date = new Date(meta.timestamp).toLocaleString();
-			outputChannel.appendLine(`  ${BOLD}${CYAN}${name}${RESET} ${DIM}(stashed from ${meta.source_branch}, ${date})${RESET}`);
-			for (const filePath of meta.files) {
-				assignedFiles.add(filePath);
-				outputChannel.appendLine(`    ${DIM}  ${filePath}${RESET}`);
+		for (const entry of archives) {
+			const date = new Date(entry.timestamp).toLocaleString();
+			const source = entry.sourceBranch ? `from ${entry.sourceBranch}, ` : '';
+			outputChannel.appendLine(`  ${BOLD}${CYAN}${entry.name}${RESET} ${DIM}(${entry.syncState}, ${entry.files.length} file(s), ${source}${date})${RESET}`);
+			for (const file of entry.files) {
+				outputChannel.appendLine(`    ${DIM}${file.status} ${file.path}${RESET}`);
 			}
 			outputChannel.appendLine('');
 		}
 	}
 
 	// Unassigned files section
-	const stashedFiles = stashStore.getStashedFiles();
 	const unassigned: [string, string][] = [];
 	for (const [filePath, status] of gitStatusMap) {
-		if (!assignedFiles.has(filePath) && !stashedFiles.has(filePath)) {
+		if (!assignedFiles.has(filePath)) {
 			unassigned.push([filePath, status]);
 		}
 	}
@@ -167,6 +161,6 @@ async function appendWorkspaceStatus(
 	);
 	outputChannel.appendLine(
 		`${DIM}${activeNames.length} changelist(s), ${totalActive} assigned file(s), ` +
-		`${unassigned.length} unassigned, ${stashedNames.length} stashed${RESET}`
+		`${unassigned.length} unassigned, ${archives.length} archived${RESET}`
 	);
 }

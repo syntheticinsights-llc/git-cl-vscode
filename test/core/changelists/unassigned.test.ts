@@ -3,15 +3,11 @@ import { unassignedFiles } from '../../../src/core/changelists/unassigned';
 
 describe('unassignedFiles', () => {
 	it('keeps only files no changelist claims', () => {
-		const files = unassignedFiles(
-			['a.dart', 'b.dart', 'c.dart', 'd.dart'],
-			new Set(['b.dart']),
-			new Set(['c.dart'])
-		);
+		const files = unassignedFiles(['a.dart', 'b.dart', 'c.dart', 'd.dart'], new Set(['b.dart', 'c.dart']));
 		expect(files).toEqual(['a.dart', 'd.dart']);
 	});
 
 	it('returns nothing when everything is claimed', () => {
-		expect(unassignedFiles(['a.dart'], new Set(['a.dart']), new Set())).toEqual([]);
+		expect(unassignedFiles(['a.dart'], new Set(['a.dart']))).toEqual([]);
 	});
 });
