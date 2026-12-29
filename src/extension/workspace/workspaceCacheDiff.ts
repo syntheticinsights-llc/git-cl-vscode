@@ -13,6 +13,7 @@ export interface WorkspaceCaches {
 	readonly renames: ReadonlyMap<string, string>;
 	readonly unassigned: readonly string[];
 	readonly lineStats: ReadonlyMap<string, LineStats>;
+	readonly importOnly: ReadonlySet<string>;
 }
 
 /** Compares visible cache inputs so display-identical refreshes can stay silent. */
@@ -26,11 +27,12 @@ export function compareWorkspaceCaches(
 	const lineStatsChanged = !sameLineStats(before.lineStats, after.lineStats);
 	const unassignedChanged = !sameStringArray(before.unassigned, after.unassigned);
 	const statusChanged = !sameStringMap(before.gitStatus, after.gitStatus);
+	const importOnlyChanged = !sameStringSet(before.importOnly, after.importOnly);
 	const listDataChanged =
 		changelistsChanged || archivesChanged || renamesChanged || lineStatsChanged || unassignedChanged;
 	return {
 		listDataChanged,
-		filesDataChanged: listDataChanged || statusChanged,
+		filesDataChanged: listDataChanged || statusChanged || importOnlyChanged,
 		changesDataChanged: before.changesError !== after.changesError ||
 			!sameChangesSnapshot(before.changes, after.changes),
 	};
@@ -136,6 +138,18 @@ function sameLineStats(
 	for (const [key, value] of before) {
 		const other = after.get(key);
 		if (!other || other.additions !== value.additions || other.deletions !== value.deletions) {
+			return false;
+		}
+	}
+	return true;
+}
+
+function sameStringSet(before: ReadonlySet<string>, after: ReadonlySet<string>): boolean {
+	if (before.size !== after.size) {
+		return false;
+	}
+	for (const value of before) {
+		if (!after.has(value)) {
 			return false;
 		}
 	}

@@ -1,4 +1,4 @@
-import type { ChangelistFileNode, ChangelistGroupNode, GroupRef } from './treeNodes';
+import type { ChangelistFileNode, ChangelistGroupNode, FileScope, GroupRef } from './treeNodes';
 
 /** Stable identity for a group inside one repository. */
 export function groupRefKey(ref: GroupRef): string {
@@ -15,9 +15,27 @@ export function archivedSectionKey(repoRoot: string): string {
 	return `${repoRoot}::archived`;
 }
 
+/** Stable key for the Import-only changes header of one group. */
+export function importOnlyGroupKey(owner: GroupRef): string {
+	return `${groupRefKey(owner)}::importOnly`;
+}
+
+/**
+ * Tree item id for the import-only header. The default-state suffix changes when
+ * the default flips between collapsed and expanded, so VS Code does not keep a
+ * previously remembered collapsed row for the same id.
+ */
+export function importOnlyGroupItemId(owner: GroupRef, defaultExpanded: boolean): string {
+	return `${importOnlyGroupKey(owner)}::${defaultExpanded ? 'all' : 'default'}`;
+}
+
+function scopedPrefix(repoRoot: string, scope?: FileScope): string {
+	return scope === 'importOnly' ? `${repoRoot}::importOnly` : repoRoot;
+}
+
 /** Stable key for a folder row, shared by its tree item id and expansion memory. */
-export function folderNodeKey(owner: GroupRef, folderPath: string): string {
-	return `${groupRefKey(owner)}::folder:${folderPath}`;
+export function folderNodeKey(owner: GroupRef, folderPath: string, scope?: FileScope): string {
+	return `${scopedPrefix(owner.repoRoot, scope)}::${serializeGroupRef(owner)}::folder:${folderPath}`;
 }
 
 /** Stable identity for a list row, prefix header or Archived section, matching its tree item id. */
@@ -31,17 +49,19 @@ export function listNodeKey(node: ChangelistGroupNode): string {
 	return groupRefKey(nodeRepoRef(node));
 }
 
-/** Stable identity for a file or folder row, matching its tree item id. */
+/** Stable identity for a file, folder, or import-only header row, matching its tree item id. */
 export function fileNodeIdentity(node: ChangelistFileNode): string {
 	switch (node.type) {
 		case 'changelistFile':
-			return `${node.repoRoot}::cl:${node.changelistName}:${node.filePath}`;
+			return `${scopedPrefix(node.repoRoot, node.scope)}::cl:${node.changelistName}:${node.filePath}`;
 		case 'unassignedFile':
-			return `${node.repoRoot}::unassigned:${node.filePath}`;
+			return `${scopedPrefix(node.repoRoot, node.scope)}::unassigned:${node.filePath}`;
 		case 'archiveFile':
 			return `${node.repoRoot}::archive:${node.archiveName}:${node.filePath}`;
 		case 'folder':
-			return folderNodeKey(node.owner, node.folder.path);
+			return folderNodeKey(node.owner, node.folder.path, node.scope);
+		case 'importOnlyGroup':
+			return importOnlyGroupKey(node.owner);
 	}
 }
 

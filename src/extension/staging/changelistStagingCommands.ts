@@ -10,6 +10,7 @@ import { ChangelistWorkspace } from '../workspace/changelistWorkspace';
 import { ChangelistWorkspaces } from '../workspace/changelistWorkspaces';
 import { ChangelistFileNode, GroupRef } from '../tree/treeNodes';
 import { ChangelistTarget, changelistTargetFromArg } from '../commandArgs';
+import { applyToImportOnlyGroup } from './importOnlyGroupStaging';
 
 type StagingAction = 'stage' | 'unstage';
 
@@ -43,6 +44,12 @@ export function registerChangelistStagingCommands(
 		),
 		vscode.commands.registerCommand('git-cl.unstageChangelistFile', (row: unknown) =>
 			applyToChangelistFile(workspaces, row, 'unstage')
+		),
+		vscode.commands.registerCommand('git-cl.stageImportOnlyGroup', (row: unknown) =>
+			applyToImportOnlyGroup(workspaces, row, 'stage')
+		),
+		vscode.commands.registerCommand('git-cl.unstageImportOnlyGroup', (row: unknown) =>
+			applyToImportOnlyGroup(workspaces, row, 'unstage')
 		),
 	];
 }

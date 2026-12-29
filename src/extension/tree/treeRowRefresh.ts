@@ -30,7 +30,7 @@ export function treeItemSignature(item: vscode.TreeItem): string {
 	const icon = item.iconPath instanceof vscode.ThemeIcon
 		? `${item.iconPath.id}:${item.iconPath.color?.id ?? ''}`
 		: '';
-	return JSON.stringify([label, item.description ?? '', tooltip, item.contextValue ?? '', icon]);
+	return JSON.stringify([item.id ?? '', label, item.description ?? '', tooltip, item.contextValue ?? '', icon]);
 }
 
 /** Captures the rendered rows of one tree so a later capture can be diffed against it. */

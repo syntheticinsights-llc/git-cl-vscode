@@ -11,6 +11,7 @@ import { getGitStatusSnapshot, getHeadCommit, getWorkingTreeLineStats, GitStatus
 import { groupBySharedPrefix, PrefixGroupingNode } from '../../core/changelists/prefixGrouping';
 import { groupedRenames, visibleFiles } from '../../core/git/renames';
 import { detectRenamePairs } from '../../core/git/renamePairing';
+import { ImportOnlyDetector } from '../../core/git/importOnlyFiles';
 import { ArchiveEntry, ArchiveSnapshotCache, listArchiveEntries } from '../../core/changelists/archiveStore';
 import type { ArchiveFileEntry } from '../../core/changelists/archiveFiles';
 import {
@@ -47,6 +48,7 @@ export class ChangelistWorkspace implements vscode.Disposable {
 
 	private readonly changelistStore: ChangelistStore;
 	private readonly archiveCache = new ArchiveSnapshotCache();
+	private readonly importOnlyDetector = new ImportOnlyDetector();
 	private readonly disposables: vscode.Disposable[] = [];
 	private repoWatchers: vscode.Disposable[] = [];
 
@@ -65,6 +67,7 @@ export class ChangelistWorkspace implements vscode.Disposable {
 	private cachedRenames = new Map<string, string>();
 	private cachedUnassigned: string[] = [];
 	private cachedLineStats = new Map<string, LineStats>();
+	private cachedImportOnly: ReadonlySet<string> = new Set();
 
 	private readonly gitRoot: string;
 	private readonly gitCommonDir: string;
@@ -253,6 +256,11 @@ export class ChangelistWorkspace implements vscode.Disposable {
 		);
 	}
 
+	/** Whether the last refresh found this file changed only in its import statements. */
+	isImportOnlyFile(filePath: string): boolean {
+		return this.cachedImportOnly.has(filePath);
+	}
+
 	getGroupStagingSummary(group: GroupRef): StagingSummary {
 		if (group.type === 'archive') {
 			const total = this.getVisibleFiles(group).length;
@@ -263,6 +271,10 @@ export class ChangelistWorkspace implements vscode.Disposable {
 			this.getGroupRenames(group),
 			this.cachedGitStatus
 		);
+	}
+
+	getFilesStagingSummary(files: readonly string[]): StagingSummary {
+		return summarizeStaging(files, new Map(), this.cachedGitStatus);
 	}
 
 	isFileMissing(filePath: string): boolean {
@@ -395,6 +407,18 @@ export class ChangelistWorkspace implements vscode.Disposable {
 			return;
 		}
 
+		const importOnly = await this.importOnlyDetector.detect(gitRoot, headCommit, {
+			activeFiles: allActiveFiles,
+			gitStatus,
+			renames,
+			pairingRenames: pairing.renames,
+			isCancelled: isStale,
+			log: message => this.logDiagnostic(message),
+		});
+		if (isStale()) {
+			return;
+		}
+
 		const previousCaches = this.currentCaches();
 		const wasReady = this.ready;
 		this.cachedChangelists = changelists;
@@ -405,6 +429,7 @@ export class ChangelistWorkspace implements vscode.Disposable {
 		this.cachedRenames = new Map([...renames, ...pairing.renames]);
 		this.cachedUnassigned = unassigned;
 		this.cachedLineStats = new Map([...trackedStats, ...untrackedStats, ...pairing.lineStats]);
+		this.cachedImportOnly = importOnly;
 		this.syncBuiltinGit(gitStatus);
 
 		if (this.lastHeadCommit !== undefined && headCommit !== this.lastHeadCommit) {
@@ -428,6 +453,7 @@ export class ChangelistWorkspace implements vscode.Disposable {
 			renames: this.cachedRenames,
 			unassigned: this.cachedUnassigned,
 			lineStats: this.cachedLineStats,
+			importOnly: this.cachedImportOnly,
 		};
 	}
 

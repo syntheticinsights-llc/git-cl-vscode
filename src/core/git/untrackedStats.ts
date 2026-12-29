@@ -32,7 +32,7 @@ export function countLines(bytes: Buffer): number | undefined {
 }
 
 /** Bounds concurrent file reads so a large untracked tree cannot saturate libuv's threadpool. */
-const READ_CONCURRENCY = 8;
+export const READ_CONCURRENCY = 8;
 
 /**
  * Line counts for untracked files, which `git diff --numstat` cannot report

@@ -16,6 +16,9 @@ import {
 	formatGroupDescription,
 	formatLineStats,
 	groupLabel,
+	importOnlyGroupItemId,
+	importOnlyGroupKey,
+	isContainerFileNode,
 	renameDescription,
 } from '../tree/treeNodes';
 
@@ -48,6 +51,8 @@ export class ChangelistFilesProvider
 	rememberExpansion(element: ChangelistFileNode, expanded: boolean): void {
 		if (element.type === 'folder') {
 			this.expansion.setExpanded(fileNodeIdentity(element), expanded);
+		} else if (element.type === 'importOnlyGroup') {
+			this.expansion.setExpanded(importOnlyGroupKey(element.owner), expanded);
 		}
 	}
 
@@ -103,7 +108,7 @@ export class ChangelistFilesProvider
 		if (!element) {
 			return [...this.cache.getRootNodes()];
 		}
-		if (element.type === 'folder') {
+		if (isContainerFileNode(element)) {
 			return [...this.cache.getChildren(element)];
 		}
 		return [];
@@ -171,6 +176,22 @@ export class ChangelistFilesProvider
 				item.tooltip = element.folder.path;
 				return item;
 			}
+			case 'importOnlyGroup': {
+				const defaultExpanded = this.isImportOnlyGroupDefaultExpanded(workspace, element);
+				const expanded = this.expansion.isExpanded(importOnlyGroupKey(element.owner), defaultExpanded);
+				const item = new vscode.TreeItem(
+					'Import-only changes',
+					expanded
+						? vscode.TreeItemCollapsibleState.Expanded
+						: vscode.TreeItemCollapsibleState.Collapsed
+				);
+				item.id = importOnlyGroupItemId(element.owner, defaultExpanded);
+				item.contextValue = this.importOnlyGroupContextValue(element, workspace);
+				item.description = formatGroupDescription(element.files.length);
+				item.iconPath = new vscode.ThemeIcon('package', new vscode.ThemeColor('charts.purple'));
+				item.tooltip = 'Files whose only changes are import statements';
+				return item;
+			}
 		}
 	}
 
@@ -216,6 +237,42 @@ export class ChangelistFilesProvider
 		for (const node of plan.nodes) {
 			this._onDidChangeTreeData.fire(node);
 		}
+	}
+
+	private isImportOnlyGroupDefaultExpanded(
+		workspace: ChangelistWorkspace | undefined,
+		element: Extract<ChangelistFileNode, { type: 'importOnlyGroup' }>
+	): boolean {
+		if (!workspace) {
+			return false;
+		}
+		const visible = workspace.getVisibleFiles(element.owner);
+		return visible.length > 0 && visible.length === element.files.length;
+	}
+
+	private importOnlyGroupContextValue(
+		element: Extract<ChangelistFileNode, { type: 'importOnlyGroup' }>,
+		workspace: ChangelistWorkspace | undefined
+	): string {
+		if (element.owner.type === 'unassigned') {
+			return 'unassignedImportOnlyGroup';
+		}
+		if (element.owner.type !== 'changelist' || !workspace) {
+			return 'changelistImportOnlyGroup';
+		}
+		const summary = workspace.getFilesStagingSummary(element.files);
+		const canStage = summary.unstaged > 0 || summary.partial > 0;
+		const canUnstage = summary.staged > 0 || summary.partial > 0;
+		if (canStage && canUnstage) {
+			return 'changelistImportOnlyGroupStageUnstage';
+		}
+		if (canUnstage) {
+			return 'changelistImportOnlyGroupUnstage';
+		}
+		if (canStage) {
+			return 'changelistImportOnlyGroupStage';
+		}
+		return 'changelistImportOnlyGroup';
 	}
 
 	private fileDescription(

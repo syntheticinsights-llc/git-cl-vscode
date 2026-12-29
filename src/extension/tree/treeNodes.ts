@@ -53,12 +53,16 @@ export interface ChangelistPrefixGroupNode {
 /** Entries rendered inside one repository (flat, inside prefix groups, or under Archived). */
 export type ChangelistGroupNode = ChangelistEntryNode | ChangelistPrefixGroupNode | ArchivedSectionNode;
 
+/** Separates the identical folder/file paths shown inside the Import-only changes group. */
+export type FileScope = 'importOnly';
+
 /** File and folder entries rendered in the Files view for the selected group. */
 export type ChangelistFileNode =
-	| { type: 'changelistFile'; repoRoot: string; filePath: string; changelistName: string; renamedFrom?: string }
-	| { type: 'unassignedFile'; repoRoot: string; filePath: string; renamedFrom?: string }
+	| { type: 'changelistFile'; repoRoot: string; filePath: string; changelistName: string; renamedFrom?: string; scope?: FileScope }
+	| { type: 'unassignedFile'; repoRoot: string; filePath: string; renamedFrom?: string; scope?: FileScope }
 	| { type: 'archiveFile'; repoRoot: string; filePath: string; archiveName: string; renamedFrom?: string }
-	| { type: 'folder'; repoRoot: string; owner: GroupRef; folder: FileTreeFolder; renames: ReadonlyMap<string, string> };
+	| { type: 'folder'; repoRoot: string; owner: GroupRef; folder: FileTreeFolder; renames: ReadonlyMap<string, string>; scope?: FileScope }
+	| { type: 'importOnlyGroup'; repoRoot: string; owner: GroupRef; files: string[]; renames: ReadonlyMap<string, string> };
 
 export type TreeNode = ChangelistGroupNode | ChangelistFileNode;
 
@@ -91,6 +95,8 @@ export {
 	fileNodeIdentity,
 	folderNodeKey,
 	groupRefKey,
+	importOnlyGroupItemId,
+	importOnlyGroupKey,
 	listNodeKey,
 	parseGroupRef,
 	prefixGroupKey,
@@ -114,13 +120,20 @@ export function folderContextValue(owner: GroupRef): string {
 	}
 }
 
-/** Expands folder nodes into the file nodes they contain; other nodes pass through. */
+/** Expands folder and group nodes into the file nodes they contain; other nodes pass through. */
 export function expandFolderNodes(nodes: readonly TreeNode[]): TreeNode[] {
 	return nodes.flatMap<TreeNode>(node => {
+		if (node.type === 'importOnlyGroup') {
+			return node.files.map(filePath =>
+				fileNodeFor(node.owner, filePath, node.renames.get(filePath), 'importOnly')
+			);
+		}
 		if (node.type !== 'folder') {
 			return [node];
 		}
-		return collectFiles(node.folder).map(filePath => fileNodeFor(node.owner, filePath, node.renames.get(filePath)));
+		return collectFiles(node.folder).map(filePath =>
+			fileNodeFor(node.owner, filePath, node.renames.get(filePath), node.scope)
+		);
 	});
 }
 
@@ -132,15 +145,26 @@ export function nodeFilePaths(node: TreeNode): string[] {
 	return node.renamedFrom ? [node.filePath, node.renamedFrom] : [node.filePath];
 }
 
-export function fileNodeFor(owner: GroupRef, filePath: string, renamedFrom?: string): ChangelistFileNode {
+export function fileNodeFor(
+	owner: GroupRef,
+	filePath: string,
+	renamedFrom?: string,
+	scope?: FileScope
+): ChangelistFileNode {
 	switch (owner.type) {
 		case 'changelist':
-			return { type: 'changelistFile', repoRoot: owner.repoRoot, filePath, changelistName: owner.name, renamedFrom };
+			return { type: 'changelistFile', repoRoot: owner.repoRoot, filePath, changelistName: owner.name, renamedFrom, scope };
 		case 'unassigned':
-			return { type: 'unassignedFile', repoRoot: owner.repoRoot, filePath, renamedFrom };
+			return { type: 'unassignedFile', repoRoot: owner.repoRoot, filePath, renamedFrom, scope };
 		case 'archive':
 			return { type: 'archiveFile', repoRoot: owner.repoRoot, filePath, archiveName: owner.name, renamedFrom };
 	}
+}
+
+export function isContainerFileNode(
+	node: ChangelistFileNode
+): node is Extract<ChangelistFileNode, { type: 'folder' | 'importOnlyGroup' }> {
+	return node.type === 'folder' || node.type === 'importOnlyGroup';
 }
 
 export function renameDescription(filePath: string, renamedFrom: string): string {

@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { ChangelistWorkspace } from '../workspace/changelistWorkspace';
 import { buildDesiredNodes, reconcileDesired } from './fileViewNodes';
 import { captureRowSnapshot, planRowRefresh, RowRefreshPlan, RowSnapshot } from '../tree/treeRowRefresh';
-import { ChangelistFileNode, fileNodeIdentity, GroupRef } from '../tree/treeNodes';
+import { ChangelistFileNode, fileNodeIdentity, GroupRef, isContainerFileNode } from '../tree/treeNodes';
 
 /**
  * Keeps stable file and folder nodes for the Files view and diffs each refresh
@@ -19,7 +19,7 @@ export class FileViewCache {
 	}
 
 	getChildren(element: ChangelistFileNode): readonly ChangelistFileNode[] {
-		return element.type === 'folder'
+		return isContainerFileNode(element)
 			? (this.childrenByParent.get(fileNodeIdentity(element)) ?? [])
 			: [];
 	}
@@ -36,7 +36,7 @@ export class FileViewCache {
 		this.nodesById = reconciled.nodesById;
 		const nextSnapshot = captureRowSnapshot({
 			roots: reconciled.rootNodes,
-			childrenOf: node => node.type === 'folder'
+			childrenOf: node => isContainerFileNode(node)
 				? (reconciled.childrenByParent.get(fileNodeIdentity(node)) ?? [])
 				: [],
 			keyOf: fileNodeIdentity,
