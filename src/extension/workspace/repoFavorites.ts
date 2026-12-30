@@ -17,6 +17,10 @@ export class RepoFavorites implements vscode.Disposable {
 		return this.roots.has(root);
 	}
 
+	getFavorites(): string[] {
+		return [...this.roots];
+	}
+
 	setFavorite(root: string, favorite: boolean): void {
 		if (favorite === this.roots.has(root)) {
 			return;

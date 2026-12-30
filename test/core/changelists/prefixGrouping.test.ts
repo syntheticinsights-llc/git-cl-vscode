@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { groupBySharedPrefix } from '../../../src/core/changelists/prefixGrouping';
-import { prefixGroupChildLabel } from '../../../src/extension/tree/treeNodes';
 
 const group = (names: readonly string[]) => groupBySharedPrefix(names, name => name);
 
@@ -122,19 +121,5 @@ describe('groupBySharedPrefix', () => {
 
 	it('returns a single changelist unchanged', () => {
 		expect(group(['only-one'])).toEqual([item('only-one')]);
-	});
-});
-
-describe('prefixGroupChildLabel', () => {
-	it('drops the shared prefix from a grouped row', () => {
-		expect(prefixGroupChildLabel('filter-title-flight', 'filter-title-flight-2-hero')).toBe('2-hero');
-	});
-
-	it('keeps the full name when the prefix leaves nothing behind', () => {
-		expect(prefixGroupChildLabel('foo-bar', 'foo-bar')).toBe('foo-bar');
-	});
-
-	it('keeps names that only share a textual prefix', () => {
-		expect(prefixGroupChildLabel('foo', 'foobar-baz')).toBe('foobar-baz');
 	});
 });

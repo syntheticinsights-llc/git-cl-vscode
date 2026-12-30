@@ -265,7 +265,7 @@ export async function getWorkingTreeLineStats(
 	gitRoot: string
 ): Promise<Map<string, { additions: number; deletions: number }>> {
 	// --no-optional-locks prevents `git diff HEAD` from refreshing the index and
-	// re-triggering the `.git/index` watcher in ChangelistWorkspace.
+	// re-triggering the `.git/index` watcher.
 	const output = await execGitIn(['--no-optional-locks', 'diff', '--numstat', '-z', 'HEAD'], gitRoot);
 	const stats = new Map<string, { additions: number; deletions: number }>();
 	for (const [filePath, counts] of parseNumstatZ(output)) {

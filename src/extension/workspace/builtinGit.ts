@@ -1,10 +1,6 @@
 import * as vscode from 'vscode';
-import * as path from 'path';
-import { gitAdd, gitReset } from '../../core/git/gitUtils';
 
-interface BuiltinGitRepository {
-	add(paths: string[]): Promise<void>;
-	revert(paths: string[]): Promise<void>;
+export interface BuiltinGitRepository {
 	status(): Promise<void>;
 }
 
@@ -20,11 +16,9 @@ interface BuiltinGitExtension {
  * Resolves the builtin Git extension's repository for [gitRoot]; undefined when
  * the extension is disabled or has not opened the repository.
  *
- * Going through this API (rather than the CLI) also makes the Source Control
- * view react immediately: the builtin extension only notices index changes made
- * by other processes after a debounced, throttled refresh (1s debounce plus a
- * 5s cool-down after each status), so stage/unstage through its API keep that
- * view current as soon as the operation completes.
+ * Calling [BuiltinGitRepository.status] after panel writes makes the Source
+ * Control view notice index/HEAD changes made by our CLI immediately instead
+ * of waiting for the builtin extension's own debounced refresh.
  */
 export async function getBuiltinGitRepository(gitRoot: string): Promise<BuiltinGitRepository | undefined> {
 	try {
@@ -37,26 +31,4 @@ export async function getBuiltinGitRepository(gitRoot: string): Promise<BuiltinG
 	} catch {
 		return undefined;
 	}
-}
-
-function toAbsolutePaths(files: string[], gitRoot: string): string[] {
-	return files.map(file => path.join(gitRoot, file));
-}
-
-export async function stageFiles(files: string[], gitRoot: string): Promise<void> {
-	const repository = await getBuiltinGitRepository(gitRoot);
-	if (repository) {
-		await repository.add(toAbsolutePaths(files, gitRoot));
-		return;
-	}
-	await gitAdd(files, gitRoot);
-}
-
-export async function unstageFiles(files: string[], gitRoot: string): Promise<void> {
-	const repository = await getBuiltinGitRepository(gitRoot);
-	if (repository) {
-		await repository.revert(toAbsolutePaths(files, gitRoot));
-		return;
-	}
-	await gitReset(files, gitRoot);
 }
