@@ -17,6 +17,7 @@ if [ -n "$latest_code_server" ]; then
 	EDITOR_CLIS+=("$latest_code_server")
 fi
 
+npm run build:panel
 npm run build:extension -- --minify
 npm run build:cli
 mkdir -p "$(dirname "$CLI_INSTALL")"

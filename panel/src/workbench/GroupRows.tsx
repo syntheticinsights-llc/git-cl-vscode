@@ -1,0 +1,242 @@
+import { Box, Text } from '@mantine/core';
+import { Archive, CloudUpload, Eraser, FolderInput, Import, Inbox, Layers, Minus, Plus, RotateCcw, Trash2, Undo2, X } from 'lucide-react';
+import { useState } from 'react';
+import type { ArchiveSummary } from '../api/client';
+import { FolderTypeIcon } from '../ui/FileIcon';
+import { statusTextColor } from '../ui/theme';
+import {
+  ActionMenu,
+  RowActionBar,
+  RowActions,
+  RowChevron,
+  RowShell,
+  ellipsisStyle,
+  useRowReveal,
+  type RowAction,
+} from './RowPrimitives';
+import type { TreeRowModel, WorkbenchActions } from './treeData';
+
+const syncLabels: Record<ArchiveSummary['syncState'], string> = { local: '本地', synced: '已同步', remote: '仅远端', diverged: '分叉' };
+
+function formatRelativeTime(timestamp: string): string {
+  const numeric = Number(timestamp);
+  const date = Number.isFinite(numeric) && numeric > 0 ? new Date(numeric * 1000) : new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return timestamp;
+  const seconds = Math.max(0, Math.round((Date.now() - date.getTime()) / 1000));
+  if (seconds < 60) return '刚刚';
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} 分钟前`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} 小时前`;
+  const days = Math.round(hours / 24);
+  return days < 30 ? `${days} 天前` : date.toLocaleDateString();
+}
+
+function RowLabel({ label, title, dimmed = false, color }: {
+  readonly label: string; readonly title?: string; readonly dimmed?: boolean; readonly color?: string;
+}) {
+  return <Text size="xs" fw={500} c={color ?? (dimmed ? 'dimmed' : undefined)} title={title ?? label} style={{ flex: 1, ...ellipsisStyle }}>{label}</Text>;
+}
+
+export function PrefixRow({ row, expanded, hasChildren }: {
+  readonly row: Extract<TreeRowModel, { kind: 'prefix' }>;
+  readonly expanded: boolean;
+  readonly hasChildren: boolean;
+}) {
+  const reveal = useRowReveal(false);
+  return (
+    <RowShell reveal={reveal} clickable>
+      <RowChevron expanded={expanded} hasChildren={hasChildren} />
+      <Text size="xs" fw={600} c="dimmed" title={row.prefix} style={{ flex: 1, ...ellipsisStyle }}>{row.label}</Text>
+    </RowShell>
+  );
+}
+
+export function ChangelistRow({ row, selected, onSelect, actions }: {
+  readonly row: Extract<TreeRowModel, { kind: 'changelist' }>;
+  readonly selected: boolean;
+  readonly onSelect: () => void;
+  readonly actions: WorkbenchActions;
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const reveal = useRowReveal(menuOpen);
+  const empty = row.files.length === 0;
+  const rowActions: RowAction[] = [
+    { label: '暂存整组', icon: <Plus size={14} />, onSelect: () => actions.onStage(row.files), disabled: empty },
+    { label: '取消暂存', icon: <Minus size={14} />, onSelect: () => actions.onUnstage(row.files), disabled: empty },
+    { label: '归档', icon: <Archive size={14} />, onSelect: () => actions.onArchive(row.name), disabled: empty },
+  ];
+  const menuActions = [
+    { label: '清理无变更', icon: <Eraser size={13} />, onSelect: () => actions.onPruneChangelist(row.name) },
+    { label: '撤回至 HEAD', icon: <Undo2 size={13} />, danger: true, onSelect: () => actions.onRevert(row.files, `清单「${row.name}」中的 ${row.files.length} 个文件`) },
+    { label: '解散清单', icon: <Trash2 size={13} />, onSelect: () => actions.onDisbandChangelist(row.name) },
+  ];
+  return (
+    <RowShell reveal={reveal} selected={selected} clickable onClick={onSelect}>
+      <Layers size={14} color={selected ? 'var(--mantine-primary-color-filled)' : 'var(--mantine-color-dimmed)'} style={{ flex: 'none' }} />
+      <RowLabel label={row.label} title={row.name} />
+      {!reveal.revealed && (
+        <>
+          {row.stagedCount > 0 && <Text size="xs" c="dimmed" style={{ flex: 'none' }}>{row.stagedCount}/</Text>}
+          <Text size="xs" c="dimmed" style={{ flex: 'none' }}>{row.files.length}</Text>
+        </>
+      )}
+      {reveal.revealed && (
+        <RowActionBar>
+          <RowActions actions={rowActions} busy={actions.isBusy} />
+          <ActionMenu open={menuOpen} onOpenChange={setMenuOpen} actions={menuActions} disabled={actions.isBusy} />
+        </RowActionBar>
+      )}
+    </RowShell>
+  );
+}
+
+export function UnassignedRow({ row, selected, onSelect }: {
+  readonly row: Extract<TreeRowModel, { kind: 'unassigned' }>;
+  readonly selected: boolean;
+  readonly onSelect: () => void;
+}) {
+  const reveal = useRowReveal(false);
+  return (
+    <RowShell reveal={reveal} selected={selected} clickable onClick={onSelect}>
+      <Inbox size={14} color={selected ? 'var(--mantine-primary-color-filled)' : 'var(--mantine-color-dimmed)'} style={{ flex: 'none' }} />
+      <RowLabel label="未分配" />
+      <Text size="xs" c="dimmed" style={{ flex: 'none' }}>{row.files.length}</Text>
+    </RowShell>
+  );
+}
+
+export function ArchivedSectionRow({ row, expanded, hasChildren }: {
+  readonly row: Extract<TreeRowModel, { kind: 'archivedSection' }>;
+  readonly expanded: boolean;
+  readonly hasChildren: boolean;
+}) {
+  const reveal = useRowReveal(false);
+  return (
+    <RowShell reveal={reveal} clickable>
+      <RowChevron expanded={expanded} hasChildren={hasChildren} />
+      <Archive size={14} color="var(--mantine-color-dimmed)" style={{ flex: 'none' }} />
+      <Text size="xs" fw={600} c="dimmed" style={{ flex: 1, ...ellipsisStyle }}>归档分支</Text>
+      <Text size="xs" c="dimmed" style={{ flex: 'none' }}>{row.count}</Text>
+    </RowShell>
+  );
+}
+
+export function ScopeGroupRow({ expanded, hasChildren, label, labelDimmed = false, status, paths, changelistName, actions, importOnly = false }: {
+  readonly expanded: boolean;
+  readonly hasChildren: boolean;
+  readonly label: string;
+  readonly labelDimmed?: boolean;
+  readonly status?: string;
+  readonly paths: string[];
+  readonly changelistName: string | null;
+  readonly actions: WorkbenchActions;
+  readonly importOnly?: boolean;
+}) {
+  const reveal = useRowReveal(false);
+  const empty = paths.length === 0;
+  const verb = importOnly ? '仅改 import' : '文件夹';
+  const rowActions: RowAction[] = [
+    { label: `暂存${verb}`, icon: <Plus size={14} />, onSelect: () => actions.onStage(paths), disabled: empty },
+    { label: `取消暂存${verb}`, icon: <Minus size={14} />, onSelect: () => actions.onUnstage(paths), disabled: empty },
+    { label: '移入清单', icon: <FolderInput size={14} />, onSelect: () => actions.onMove(paths), disabled: empty },
+  ];
+  if (changelistName !== null) {
+    const changelist = changelistName;
+    rowActions.push({ label: '移出清单', icon: <X size={14} />, onSelect: () => actions.onRemove(paths, changelist), disabled: empty });
+  }
+  return (
+    <RowShell reveal={reveal} clickable>
+      <RowChevron expanded={expanded} hasChildren={hasChildren} />
+      {importOnly ? <Import size={14} color="var(--mantine-color-dimmed)" style={{ flex: 'none' }} /> : <FolderTypeIcon open={expanded} />}
+      <Box style={{ flex: 1, minWidth: 0, display: 'flex' }}>
+        <RowLabel label={label} dimmed={labelDimmed} color={importOnly ? undefined : statusTextColor(status)} />
+      </Box>
+      {reveal.revealed && <RowActions actions={rowActions} busy={actions.isBusy} />}
+    </RowShell>
+  );
+}
+
+export function ArchiveRow({ row, selected, onSelect, actions }: {
+  readonly row: Extract<TreeRowModel, { kind: 'archive' }>;
+  readonly selected: boolean;
+  readonly onSelect: () => void;
+  readonly actions: WorkbenchActions;
+}) {
+  const reveal = useRowReveal(false);
+  const { archive } = row;
+  const rowActions: RowAction[] = [];
+  if (archive.syncState !== 'remote') rowActions.push({ label: '推送', icon: <CloudUpload size={14} />, onSelect: () => actions.onPushArchive(archive.name) });
+  rowActions.push(
+    { label: '恢复', icon: <RotateCcw size={14} />, onSelect: () => actions.onRestoreArchive(archive.name) },
+    { label: '删除', icon: <Trash2 size={14} />, onSelect: () => actions.onDeleteArchive(archive) },
+  );
+  return (
+    <RowShell reveal={reveal} selected={selected} clickable onClick={onSelect}>
+      <Archive size={14} color={selected ? 'var(--mantine-primary-color-filled)' : 'var(--mantine-color-dimmed)'} style={{ flex: 'none' }} />
+      <RowLabel label={archive.name} />
+      {!reveal.revealed && (
+        <Text size="xs" c="dimmed" title={`${syncLabels[archive.syncState]} · ${archive.fileCount} 个文件 · ${formatRelativeTime(archive.timestamp)}`} style={{ flex: 'none' }}>
+          {archive.fileCount}
+        </Text>
+      )}
+      {reveal.revealed && <RowActions actions={rowActions} busy={actions.isBusy} />}
+    </RowShell>
+  );
+}
+
+export function ArchiveFolderRow({ row, expanded, hasChildren }: {
+  readonly row: Extract<TreeRowModel, { kind: 'archiveFolder' }>;
+  readonly expanded: boolean;
+  readonly hasChildren: boolean;
+}) {
+  const reveal = useRowReveal(false);
+  return (
+    <RowShell reveal={reveal} clickable>
+      <RowChevron expanded={expanded} hasChildren={hasChildren} />
+      <FolderTypeIcon open={expanded} />
+      <RowLabel label={row.label} color={statusTextColor(row.status)} />
+    </RowShell>
+  );
+}
+
+export function ChangeFolderRow({ row, expanded, hasChildren, isBusy, onStage, onUnstage }: {
+  readonly row: Extract<TreeRowModel, { kind: 'changeFolder' }>;
+  readonly expanded: boolean;
+  readonly hasChildren: boolean;
+  readonly isBusy: boolean;
+  readonly onStage: (paths: string[]) => void;
+  readonly onUnstage: (paths: string[]) => void;
+}) {
+  const reveal = useRowReveal(false);
+  const staged = row.section === 'staged';
+  const label = staged ? '取消暂存目录' : '暂存目录';
+  return (
+    <RowShell reveal={reveal} clickable>
+      <RowChevron expanded={expanded} hasChildren={hasChildren} />
+      <FolderTypeIcon open={expanded} />
+      <RowLabel label={row.label} color={statusTextColor(row.status)} />
+      {reveal.revealed && (
+        <RowActionBar>
+          <RowActions
+            actions={[{
+              label,
+              icon: staged ? <Minus size={14} /> : <Plus size={14} />,
+              onSelect: staged ? () => onUnstage(row.paths) : () => onStage(row.paths),
+              disabled: row.paths.length === 0,
+            }]}
+            busy={isBusy}
+          />
+        </RowActionBar>
+      )}
+    </RowShell>
+  );
+}
+
+export function HintRow({ row }: { readonly row: Extract<TreeRowModel, { kind: 'hint' }> }) {
+  return (
+    <Box py={2} px={6}>
+      <Text size="xs" c={row.tone === 'error' ? 'red' : 'dimmed'} style={{ whiteSpace: 'normal' }}>{row.text}</Text>
+    </Box>
+  );
+}

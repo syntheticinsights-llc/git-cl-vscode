@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>改动清单</title>
+    <style>
+      html, body { margin: 0; padding: 0; }
+      /* Rows show their selected background; the host and Mantine focus outlines draw an unwanted full-row box. */
+      li[role="treeitem"]:focus,
+      li[role="treeitem"]:focus-visible,
+      li[role="treeitem"][data-focus-ring]:focus,
+      li[role="treeitem"] > div:focus,
+      li[role="treeitem"]:focus-visible > div,
+      li[role="treeitem"][data-focus-ring]:focus > div,
+      li[role="treeitem"] a:focus,
+      li[role="treeitem"] a:focus-visible,
+      [data-focus-ring]:focus,
+      [data-focus-ring]:focus-visible {
+        outline: none !important;
+        box-shadow: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
