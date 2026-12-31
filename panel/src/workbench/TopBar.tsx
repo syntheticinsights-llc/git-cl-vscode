@@ -6,11 +6,31 @@ import { isVsCodeHost } from 'vscode-panel-kit/client';
 import { RepoCapsules } from './RepoCapsules';
 import { ellipsisStyle } from './RowPrimitives';
 
-function BranchBadge({ branch }: { readonly branch: string | null }) {
+function BranchBadge({ branch, ahead = 0, behind = 0 }: {
+  readonly branch: string | null;
+  readonly ahead?: number;
+  readonly behind?: number;
+}) {
+  const syncParts: string[] = [];
+  if (ahead > 0) syncParts.push(`↑${ahead}`);
+  if (behind > 0) syncParts.push(`↓${behind}`);
+  const titleParts: string[] = [];
+  if (ahead > 0) titleParts.push(`待推送 ${ahead} 个提交`);
+  if (behind > 0) titleParts.push(`落后远端 ${behind} 个提交`);
   return (
-    <Group gap={4} wrap="nowrap" style={{ flex: 'none', padding: '1px 7px', borderRadius: 999, border: '1px solid var(--git-cl-border)' }}>
+    <Group
+      gap={4}
+      wrap="nowrap"
+      title={titleParts.length > 0 ? titleParts.join(' · ') : undefined}
+      style={{ flex: 'none', padding: '1px 7px', borderRadius: 999, border: '1px solid var(--git-cl-border)' }}
+    >
       <GitBranch size={12} color="var(--mantine-color-dimmed)" style={{ flex: 'none' }} />
       <Text size="xs" c="dimmed" style={{ ...ellipsisStyle, whiteSpace: 'nowrap' }}>{branch ?? '无分支'}</Text>
+      {syncParts.length > 0 && (
+        <Text size="xs" ff="monospace" c="var(--mantine-primary-color-filled)" style={{ flex: 'none' }}>
+          {syncParts.join(' ')}
+        </Text>
+      )}
     </Group>
   );
 }
@@ -18,6 +38,8 @@ function BranchBadge({ branch }: { readonly branch: string | null }) {
 export function TopBar({
   repos,
   selectedRepo,
+  ahead = 0,
+  behind = 0,
   showRepoPicker,
   isRefreshing,
   isBusy,
@@ -28,6 +50,8 @@ export function TopBar({
 }: {
   readonly repos: RepoSummary[] | null;
   readonly selectedRepo: string | null;
+  readonly ahead?: number;
+  readonly behind?: number;
   /** Shown on narrow screens when the capsule strip is hidden. */
   readonly showRepoPicker: boolean;
   readonly isRefreshing: boolean;
@@ -104,13 +128,13 @@ export function TopBar({
               onSelectRepo={onSelectRepo}
               onToggleFavorite={onToggleFavorite}
             />
-            {current !== null && <BranchBadge branch={current.branch} />}
+            {current !== null && <BranchBadge branch={current.branch} ahead={ahead} behind={behind} />}
           </>
         ) : current !== null ? (
           <Group gap={8} wrap="nowrap" style={{ minWidth: 0 }}>
             <Text size="xs" c="dimmed" style={{ flex: 'none' }}>/</Text>
             <Text size="xs" fw={600} title={current.root} style={{ ...ellipsisStyle }}>{current.name}</Text>
-            <BranchBadge branch={current.branch} />
+            <BranchBadge branch={current.branch} ahead={ahead} behind={behind} />
           </Group>
         ) : null}
       </Group>

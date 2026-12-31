@@ -17,10 +17,14 @@ import { findArchiveEntry, suggestArchiveName } from '../core/changelists/archiv
 import { messageOf } from '../core/errors';
 import {
 	detectSpecialGitState,
+	getBranchSyncStatus,
+	getCurrentBranch,
 	getGitCommonDir,
 	getGitStatus,
+	getHeadCommit,
 	getHeadFiles,
 	revertFilesToHead,
+	runGitWithEnv,
 } from '../core/git/gitUtils';
 import { withLock } from '../core/lock';
 import { generateCommitMessage } from '../core/staging/commitMessageGenerator';
@@ -94,6 +98,7 @@ const KNOWN_PATHS = new Set([
 	'/api/unstage-all',
 	'/api/commit',
 	'/api/commit/generate',
+	'/api/push',
 	'/api/archive/create',
 	'/api/archive/push',
 	'/api/archive/fetch',
@@ -445,6 +450,40 @@ async function routeRequest(request: ApiRequest, host: ApiHost): Promise<ApiResp
 			}
 			const message = await (host.generateCommitMessage ?? generateCommitMessage)(repo, command);
 			return ok({ message });
+		}
+		case 'POST /api/push': {
+			const body = requireBody(request);
+			const repo = await repoFromBody(host, body);
+			const state = await detectSpecialGitState(repo);
+			if (state) {
+				throw new ApiError(409, `Cannot push while a ${state} is in progress.`, 'SPECIAL_STATE', { state });
+			}
+			const branch = await getCurrentBranch(repo);
+			if (!branch) {
+				throw new ApiError(409, 'Cannot push from a detached HEAD.', 'DETACHED_HEAD');
+			}
+			const head = await getHeadCommit(repo);
+			if (!head) {
+				throw new ApiError(400, 'Cannot push a branch with no commits yet.', 'UNBORN_HEAD');
+			}
+			const sync = await getBranchSyncStatus(repo, branch, head);
+			if (sync.upstream !== null) {
+				try {
+					await runGitWithEnv(repo, ['push'], { GIT_TERMINAL_PROMPT: '0' });
+				} catch (error: unknown) {
+					throw new ApiError(400, messageOf(error));
+				}
+				return ok({ ok: true, branch, upstream: sync.upstream, published: false });
+			}
+			if (sync.defaultRemote === null) {
+				throw new ApiError(400, 'No unique Git remote configured to publish this branch.', 'NO_REMOTE');
+			}
+			try {
+				await runGitWithEnv(repo, ['push', '--set-upstream', sync.defaultRemote, 'HEAD'], { GIT_TERMINAL_PROMPT: '0' });
+			} catch (error: unknown) {
+				throw new ApiError(400, messageOf(error));
+			}
+			return ok({ ok: true, branch, upstream: `${sync.defaultRemote}/${branch}`, published: true });
 		}
 		case 'POST /api/archive/create': {
 			const body = requireBody(request);

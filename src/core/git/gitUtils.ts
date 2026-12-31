@@ -426,3 +426,66 @@ export async function getHeadCommit(gitRoot: string): Promise<string | null> {
 		return null;
 	}
 }
+
+export interface BranchSyncStatus {
+	/** Upstream ref such as `origin/main`, or null when the current branch has no upstream. */
+	readonly upstream: string | null;
+	/** Commits on HEAD not yet pushed to upstream. */
+	readonly ahead: number;
+	/** Commits on upstream not yet merged into HEAD. */
+	readonly behind: number;
+	/** Remote to publish an untracked branch to (`origin`, or the sole remote), null if upstream exists or ambiguous. */
+	readonly defaultRemote: string | null;
+}
+
+/** `origin` wins; otherwise a sole remote is used; no unique choice returns null. */
+export function resolveDefaultRemote(remotes: readonly string[]): string | null {
+	if (remotes.includes('origin')) {
+		return 'origin';
+	}
+	return remotes.length === 1 ? remotes[0] : null;
+}
+
+/**
+ * Reads upstream tracking and ahead/behind commit counts for the current branch.
+ * Uses `--no-optional-locks` so snapshot refreshes never touch `.git/index`.
+ */
+export async function getBranchSyncStatus(
+	gitRoot: string,
+	branch: string | null,
+	head: string | null
+): Promise<BranchSyncStatus> {
+	if (branch === null || head === null) {
+		return { upstream: null, ahead: 0, behind: 0, defaultRemote: null };
+	}
+	try {
+		const upstream = (await execGitIn(
+			['--no-optional-locks', 'rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'],
+			gitRoot
+		)).trim();
+		if (upstream) {
+			const counts = (await execGitIn(
+				['--no-optional-locks', 'rev-list', '--left-right', '--count', '@{upstream}...HEAD'],
+				gitRoot
+			)).trim();
+			const [behindRaw, aheadRaw] = counts.split(/\s+/);
+			const behind = Number(behindRaw);
+			const ahead = Number(aheadRaw);
+			return {
+				upstream,
+				ahead: Number.isFinite(ahead) ? ahead : 0,
+				behind: Number.isFinite(behind) ? behind : 0,
+				defaultRemote: null,
+			};
+		}
+	} catch {
+		// Current branch has no configured upstream; fall through to check configured remotes.
+	}
+	try {
+		const output = await execGitIn(['--no-optional-locks', 'remote'], gitRoot);
+		const remotes = output.split('\n').map(line => line.trim()).filter(Boolean);
+		return { upstream: null, ahead: 0, behind: 0, defaultRemote: resolveDefaultRemote(remotes) };
+	} catch {
+		return { upstream: null, ahead: 0, behind: 0, defaultRemote: null };
+	}
+}

@@ -95,6 +95,10 @@ export interface SnapshotRepoInfo {
   branch: string | null;
   head: string | null;
   specialState: string | null;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  defaultRemote: string | null;
 }
 
 export interface SnapshotChangelist {
@@ -191,6 +195,13 @@ export interface UnstageResult {
 export interface ArchiveCreateResult {
   ok: true;
   name: string;
+}
+
+export interface PushResult {
+  ok: true;
+  branch: string;
+  upstream: string;
+  published: boolean;
 }
 
 function unwrapPayload<T>(status: number, payload: unknown): T {
@@ -314,6 +325,10 @@ export function generateCommitMessage(repo: string): Promise<{ message: string }
   return postJson('/api/commit/generate', { repo });
 }
 
+export function pushChanges(repo: string): Promise<PushResult> {
+  return postJson('/api/push', { repo });
+}
+
 export function createArchive(
   repo: string,
   changelist: string,
@@ -368,8 +383,14 @@ export function describeFailure(caught: unknown): string {
       return '暂存区已发生变化，已刷新最新状态，请确认后重试。';
     case 'SPECIAL_STATE': {
       const state = detailString(caught.details, 'state');
-      return state ? `仓库正处于 ${state} 状态，暂不能提交。` : caught.message;
+      return state ? `仓库正处于 ${state} 状态，暂不能执行该操作。` : caught.message;
     }
+    case 'DETACHED_HEAD':
+      return '当前处于游离 HEAD 状态，无法推送。';
+    case 'UNBORN_HEAD':
+      return '当前分支还没有任何提交，无法推送。';
+    case 'NO_REMOTE':
+      return '仓库未配置唯一可用的远端（origin 或单个远端），无法发布分支。';
     case 'CONFLICTS':
       return '存在未解决的冲突，请先处理冲突后再试。';
     case 'NOTHING_STAGED':

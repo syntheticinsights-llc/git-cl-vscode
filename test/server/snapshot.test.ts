@@ -188,6 +188,10 @@ describe('snapshot assembly', () => {
 			branch: 'main',
 			head,
 			specialState: null,
+			upstream: null,
+			ahead: 0,
+			behind: 0,
+			defaultRemote: null,
 		});
 		expect(snapshot.changelists).toEqual([
 			{ name: 'feature-a-one', files: ['mod.ts', 'staged.txt'], stagedCount: 1, unstagedCount: 1 },

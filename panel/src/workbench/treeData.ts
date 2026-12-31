@@ -209,7 +209,11 @@ function scopeFileNode(path: string, scope: ScopeFiles, showDir: boolean, prefix
 
 function scopeFolderNodes(folder: FolderTree, scope: ScopeFiles): TreeNodeData[] {
   const nodes: TreeNodeData[] = folder.folders.map((child) => {
-    const paths = collectFolderFiles(child);
+    const prefix = `${child.path}/`;
+    const paths = [
+      ...collectFolderFiles(child),
+      ...scope.importOnlyPaths.filter((filePath) => filePath.startsWith(prefix)),
+    ];
     const status = aggregateFolderStatus(paths.map((path) => (scope.renameFrom.has(path) ? 'R' : scope.files[path]?.code)));
     return nodeOf(
       `folder:${scope.scopeKey}:${child.path}`,

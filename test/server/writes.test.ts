@@ -141,3 +141,50 @@ describe('revert and staging operations', () => {
 		expect((await server.request('POST', '/api/stage', { repo: repo.root, files: ['../x.txt'] })).status).toBe(400);
 	});
 });
+
+describe('push operations', () => {
+	it('publishes a new branch and pushes subsequent ahead commits to the configured remote', async () => {
+		const { repo, server } = await setupRepo({ 'a.txt': 'v1\n' });
+		const snapshot = async (): Promise<ChangelistSnapshot> =>
+			(await server.request<ChangelistSnapshot>('GET', `/api/snapshot?${repoQuery(repo)}`)).body;
+
+		// No remote configured yet.
+		expect((await snapshot()).repo).toMatchObject({ upstream: null, ahead: 0, behind: 0, defaultRemote: null });
+		const noRemote = await server.request<{ code: string }>('POST', '/api/push', { repo: repo.root });
+		expect(noRemote.status).toBe(400);
+		expect(noRemote.body.code).toBe('NO_REMOTE');
+
+		// Add a local bare remote as origin.
+		const bareDir = path.join(path.dirname(repo.root), 'remote.git');
+		fs.mkdirSync(bareDir, { recursive: true });
+		repo.git('init', '--bare', bareDir);
+		repo.git('remote', 'add', 'origin', bareDir);
+
+		expect((await snapshot()).repo).toMatchObject({ upstream: null, ahead: 0, behind: 0, defaultRemote: 'origin' });
+
+		const published = await server.request<{ ok: true; branch: string; upstream: string; published: boolean }>('POST', '/api/push', {
+			repo: repo.root,
+		});
+		expect(published.status).toBe(200);
+		expect(published.body).toEqual({ ok: true, branch: 'main', upstream: 'origin/main', published: true });
+		expect((await snapshot()).repo).toMatchObject({ upstream: 'origin/main', ahead: 0, behind: 0, defaultRemote: null });
+
+		// Create a local commit and verify ahead count, then push.
+		repo.write('a.txt', 'v2\n');
+		commitAll(repo, 'second');
+		expect((await snapshot()).repo).toMatchObject({ upstream: 'origin/main', ahead: 1, behind: 0 });
+
+		const pushed = await server.request<{ ok: true; branch: string; upstream: string; published: boolean }>('POST', '/api/push', {
+			repo: repo.root,
+		});
+		expect(pushed.status).toBe(200);
+		expect(pushed.body).toEqual({ ok: true, branch: 'main', upstream: 'origin/main', published: false });
+		expect((await snapshot()).repo).toMatchObject({ upstream: 'origin/main', ahead: 0, behind: 0 });
+
+		// Detached HEAD cannot push.
+		repo.git('checkout', '--detach', 'HEAD');
+		const detached = await server.request<{ code: string }>('POST', '/api/push', { repo: repo.root });
+		expect(detached.status).toBe(409);
+		expect(detached.body.code).toBe('DETACHED_HEAD');
+	});
+});

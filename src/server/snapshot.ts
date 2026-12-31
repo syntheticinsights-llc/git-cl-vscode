@@ -7,6 +7,7 @@ import { buildFileTree, FileTreeFolder } from '../core/fileTree';
 import { ChangesSnapshot } from '../core/git/changeStatus';
 import {
 	detectSpecialGitState,
+	getBranchSyncStatus,
 	getCurrentBranch,
 	getGitCommonDir,
 	getGitStatusSnapshot,
@@ -30,6 +31,10 @@ export interface SnapshotRepoInfo {
 	branch: string | null;
 	head: string | null;
 	specialState: string | null;
+	upstream: string | null;
+	ahead: number;
+	behind: number;
+	defaultRemote: string | null;
 }
 
 export interface SnapshotChangelist {
@@ -126,12 +131,18 @@ export async function buildSnapshot(gitRoot: string): Promise<ChangelistSnapshot
 	const allActiveFiles = [...assignedFiles, ...unassigned];
 	const untracked = allActiveFiles.filter(filePath => status.get(filePath) === '??');
 
-	const [trackedStats, untrackedStats, pairing] = await Promise.all([
+	const [trackedStats, untrackedStats, pairing, syncStatus] = await Promise.all([
 		getWorkingTreeLineStats(gitRoot).catch(() => new Map<string, LineStats>()),
 		getUntrackedLineStats(gitRoot, untracked).catch(() => new Map<string, LineStats>()),
 		detectRenamePairs(status, renames, gitRoot).catch(() => ({
 			renames: new Map<string, string>(),
 			lineStats: new Map<string, LineStats>(),
+		})),
+		getBranchSyncStatus(gitRoot, branch, headCommit).catch(() => ({
+			upstream: null,
+			ahead: 0,
+			behind: 0,
+			defaultRemote: null,
 		})),
 	]);
 
@@ -182,6 +193,10 @@ export async function buildSnapshot(gitRoot: string): Promise<ChangelistSnapshot
 			branch,
 			head: headCommit,
 			specialState: specialState ?? null,
+			upstream: syncStatus.upstream,
+			ahead: syncStatus.ahead,
+			behind: syncStatus.behind,
+			defaultRemote: syncStatus.defaultRemote,
 		},
 		changelists,
 		prefixTree: groupBySharedPrefix(names, name => name),

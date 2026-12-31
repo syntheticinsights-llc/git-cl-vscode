@@ -26,6 +26,7 @@ const REPO_MUTATION_PATHS: ReadonlySet<string> = new Set([
 	'/api/unstage',
 	'/api/unstage-all',
 	'/api/commit',
+	'/api/push',
 	'/api/archive/create',
 	'/api/archive/push',
 	'/api/archive/fetch',

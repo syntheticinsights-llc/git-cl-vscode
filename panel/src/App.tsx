@@ -282,6 +282,16 @@ export function App() {
     return withRepo((root) => api.commitChanges(root, message, fingerprint), null);
   };
 
+  const push = () => withRepo(async (root) => {
+    const result = await api.pushChanges(root);
+    notifications.show({
+      message: result.published
+        ? `已发布分支 ${result.branch} 至 ${result.upstream}`
+        : `已推送至 ${result.upstream}`,
+      withCloseButton: true,
+    });
+  }, null);
+
   const generateCommitMessage = async (): Promise<string | null> => {
     if (writableRepoRoot === null) return null;
     try {
@@ -328,6 +338,8 @@ export function App() {
         <TopBar
           repos={repos}
           selectedRepo={selectedRepo}
+          ahead={writableRepoRoot !== null ? (snapshot?.repo.ahead ?? 0) : 0}
+          behind={writableRepoRoot !== null ? (snapshot?.repo.behind ?? 0) : 0}
           showRepoPicker={isNarrow}
           isRefreshing={isRefreshing || isSwitchingRepo}
           isBusy={effectiveBusy}
@@ -408,6 +420,7 @@ export function App() {
               onUnstage={unstage}
               onUnstageAll={unstageAllFiles}
               onCommit={commit}
+              onPush={push}
               onGenerateCommitMessage={generateCommitMessage}
             />
           </Box>

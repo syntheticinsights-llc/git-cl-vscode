@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { ArchiveFileEntry, ChangelistSnapshot, SnapshotFileInfo } from '../../panel/src/api/client';
-import { archiveLineStatsOf, buildChangelistIndexTree, lineStatsOf, rowOf } from '../../panel/src/workbench/treeData';
+import type { ArchiveFileEntry, ChangelistSnapshot, SnapshotFileInfo, SnapshotRepoInfo } from '../../panel/src/api/client';
+import { resolvePrimaryAction, syncSummaryText } from '../../panel/src/workbench/stagingAction';
+import { archiveLineStatsOf, buildChangelistIndexTree, buildScopeFileTree, lineStatsOf, rowOf } from '../../panel/src/workbench/treeData';
 
 function fileInfo(additions: number, deletions: number, extra: Partial<SnapshotFileInfo> = {}): SnapshotFileInfo {
 	return { code: 'M', additions, deletions, importOnly: false, ...extra };
@@ -13,7 +14,17 @@ function snapshotWith(
 	unassigned: string[] = [],
 ): ChangelistSnapshot {
 	return {
-		repo: { root: '/repo', name: 'repo', branch: 'main', head: 'abc', specialState: null },
+		repo: {
+			root: '/repo',
+			name: 'repo',
+			branch: 'main',
+			head: 'abc',
+			specialState: null,
+			upstream: null,
+			ahead: 0,
+			behind: 0,
+			defaultRemote: null,
+		},
 		changelists: changelistNames.map((name) => ({
 			name,
 			files: [`${name}.txt`],
@@ -169,5 +180,137 @@ describe('archiveLineStatsOf', () => {
 
 	it('returns zeroes for an empty archive', () => {
 		expect(archiveLineStatsOf([])).toEqual({ additions: 0, deletions: 0 });
+	});
+});
+
+describe('buildScopeFileTree', () => {
+	it('includes import-only files inside a folder action path without matching sibling prefixes', () => {
+		const files: Record<string, SnapshotFileInfo> = {
+			'pkg/a/main.dart': fileInfo(5, 2, { code: ' M' }),
+			'pkg/a/sub/import_only.dart': fileInfo(1, 1, { code: ' M', importOnly: true }),
+			'pkg/a-extra/other_import.dart': fileInfo(1, 0, { code: ' M', importOnly: true }),
+			'pkg/b/main_b.dart': fileInfo(2, 0, { code: ' M' }),
+		};
+		const allPaths = Object.keys(files);
+		const snapshot = snapshotWith([{ type: 'item', item: 'feat-a' }], ['feat-a'], files);
+		snapshot.changelists[0]!.files = allPaths;
+
+		const nodes = buildScopeFileTree('feat-a', allPaths, snapshot, false);
+		const pkgFolder = nodes[0]!;
+		const pkgRow = rowOf(pkgFolder);
+		expect(pkgRow).toMatchObject({ kind: 'folder', path: 'pkg' });
+		if (pkgRow.kind === 'folder') {
+			expect([...pkgRow.paths].sort()).toEqual([...allPaths].sort());
+		}
+
+		const folderA = pkgFolder.children!.find((child) => {
+			const row = rowOf(child);
+			return row.kind === 'folder' && row.path === 'pkg/a';
+		})!;
+		const folderARow = rowOf(folderA);
+		expect(folderARow.kind).toBe('folder');
+		if (folderARow.kind === 'folder') {
+			expect([...folderARow.paths].sort()).toEqual([
+				'pkg/a/main.dart',
+				'pkg/a/sub/import_only.dart',
+			]);
+		}
+
+		const importGroup = nodes.map(rowOf).find((row) => row.kind === 'importOnly');
+		expect(importGroup).toMatchObject({
+			kind: 'importOnly',
+			paths: ['pkg/a-extra/other_import.dart', 'pkg/a/sub/import_only.dart'],
+		});
+	});
+});
+
+describe('resolvePrimaryAction', () => {
+	const baseRepo: SnapshotRepoInfo = {
+		root: '/repo',
+		name: 'repo',
+		branch: 'main',
+		head: 'abc',
+		specialState: null,
+		upstream: 'origin/main',
+		ahead: 0,
+		behind: 0,
+		defaultRemote: null,
+	};
+
+	it('turns into push when commit message is empty and branch is ahead of upstream', () => {
+		const action = resolvePrimaryAction({
+			message: '   ',
+			hasStaged: false,
+			repo: { ...baseRepo, ahead: 2 },
+			hasConflicts: false,
+			isBusy: false,
+			submitting: false,
+		});
+		expect(action).toEqual({
+			kind: 'push',
+			disabled: false,
+			label: '推送 2',
+			tooltip: '推送 2 个提交到 origin/main',
+		});
+	});
+
+	it('stays push when message is empty even if files are staged, then switches to commit once a message is typed', () => {
+		const emptyMsg = resolvePrimaryAction({
+			message: '',
+			hasStaged: true,
+			repo: { ...baseRepo, ahead: 1 },
+			hasConflicts: false,
+			isBusy: false,
+			submitting: false,
+		});
+		expect(emptyMsg.kind).toBe('push');
+		expect(emptyMsg.disabled).toBe(false);
+
+		const withMsg = resolvePrimaryAction({
+			message: 'feat: next',
+			hasStaged: true,
+			repo: { ...baseRepo, ahead: 1 },
+			hasConflicts: false,
+			isBusy: false,
+			submitting: false,
+		});
+		expect(withMsg).toEqual({ kind: 'commit', disabled: false, label: '提交' });
+	});
+
+	it('turns into publish when branch has no upstream but a default remote exists', () => {
+		const action = resolvePrimaryAction({
+			message: '',
+			hasStaged: false,
+			repo: { ...baseRepo, branch: 'feat/x', upstream: null, defaultRemote: 'origin' },
+			hasConflicts: false,
+			isBusy: false,
+			submitting: false,
+		});
+		expect(action).toEqual({
+			kind: 'publish',
+			disabled: false,
+			label: '发布分支',
+			tooltip: '将分支 feat/x 推送到 origin 并设置上游跟踪',
+		});
+	});
+
+	it('returns disabled commit when nothing is staged and nothing needs pushing', () => {
+		expect(resolvePrimaryAction({
+			message: '',
+			hasStaged: false,
+			repo: baseRepo,
+			hasConflicts: false,
+			isBusy: false,
+			submitting: false,
+		})).toEqual({ kind: 'commit', disabled: true, label: '提交' });
+	});
+
+	it('formats sync summary text cleanly across states', () => {
+		expect(syncSummaryText(2, { ...baseRepo, ahead: 1 })).toBe('已暂存 2 项');
+		expect(syncSummaryText(0, { ...baseRepo, ahead: 2, behind: 1 })).toBe('待推送 2 · 落后 1');
+		expect(syncSummaryText(0, { ...baseRepo, ahead: 3 })).toBe('待推送 3 个提交');
+		expect(syncSummaryText(0, { ...baseRepo, upstream: null, defaultRemote: 'origin' })).toBe('分支尚未推送到远端');
+		expect(syncSummaryText(0, { ...baseRepo, behind: 2 })).toBe('落后远端 2 个提交');
+		expect(syncSummaryText(0, baseRepo)).toBe('已暂存 0 项');
 	});
 });

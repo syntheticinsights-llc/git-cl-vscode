@@ -1,9 +1,10 @@
 import { ActionIcon, Box, Button, Group, Text, Textarea, Tooltip } from '@mantine/core';
-import { List, ListTree, Minus, Sparkles, TriangleAlert } from 'lucide-react';
+import { ArrowUp, CloudUpload, List, ListTree, Minus, Sparkles, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ChangeEntry, ChangelistSnapshot } from '../api/client';
 import { ChangesTreeView } from './ChangesTree';
 import { IconAction } from './RowPrimitives';
+import { resolvePrimaryAction, syncSummaryText } from './stagingAction';
 import type { ChangeSection } from './treeData';
 
 type StagingViewMode = 'tree' | 'list';
@@ -29,6 +30,7 @@ export function StagingPane({
   onUnstage,
   onUnstageAll,
   onCommit,
+  onPush,
   onGenerateCommitMessage,
 }: {
   readonly snapshot: ChangelistSnapshot;
@@ -42,6 +44,7 @@ export function StagingPane({
   readonly onUnstage: (paths: string[]) => void;
   readonly onUnstageAll: () => void;
   readonly onCommit: (message: string) => Promise<boolean>;
+  readonly onPush: () => Promise<boolean>;
   readonly onGenerateCommitMessage: () => Promise<string | null>;
 }) {
   const [message, setMessage] = useState('');
@@ -57,17 +60,34 @@ export function StagingPane({
   const unstaged = snapshot.changes.unstaged;
   const hasConflicts = snapshot.stagedSnapshot.hasConflicts || unstaged.some((entry) => entry.kind === 'conflicted');
   const specialState = snapshot.repo.specialState;
-  const canSubmit = snapshot.stagedSnapshot.hasStaged && message.trim().length > 0
-    && specialState === null && !hasConflicts && !isBusy && !submitting;
+  const primaryAction = resolvePrimaryAction({
+    message,
+    hasStaged: snapshot.stagedSnapshot.hasStaged,
+    repo: snapshot.repo,
+    hasConflicts,
+    isBusy,
+    submitting,
+  });
   const canGenerate = snapshot.stagedSnapshot.hasStaged
     && specialState === null && !hasConflicts && !isBusy && !submitting && !generating;
 
-  const submit = async () => {
-    if (!canSubmit) return;
+  const submitCommit = async () => {
+    if (primaryAction.kind !== 'commit' || primaryAction.disabled) return;
     setSubmitting(true);
     const ok = await onCommit(message.trim());
     setSubmitting(false);
     if (ok) setMessage('');
+  };
+
+  const runPrimaryAction = async () => {
+    if (primaryAction.disabled) return;
+    if (primaryAction.kind === 'commit') {
+      await submitCommit();
+      return;
+    }
+    setSubmitting(true);
+    await onPush();
+    setSubmitting(false);
   };
 
   const generate = async () => {
@@ -78,6 +98,24 @@ export function StagingPane({
     setGenerating(false);
     if (generated !== null && repoRootRef.current === originRepoRoot) setMessage(generated);
   };
+
+  const primaryButton = (
+    <Button
+      size="xs"
+      loading={submitting}
+      disabled={primaryAction.disabled}
+      leftSection={
+        primaryAction.kind === 'push'
+          ? <ArrowUp size={13} />
+          : primaryAction.kind === 'publish'
+            ? <CloudUpload size={13} />
+            : undefined
+      }
+      onClick={() => void runPrimaryAction()}
+    >
+      {primaryAction.label}
+    </Button>
+  );
 
   const listMode = viewMode === 'list';
   const paneStyle = {
@@ -106,22 +144,22 @@ export function StagingPane({
           onKeyDown={(event) => {
             if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
               event.preventDefault();
-              void submit();
+              void submitCommit();
             }
           }}
         />
         <Group justify="space-between" wrap="nowrap" gap={8}>
           <Box style={{ flex: 1, minWidth: 0 }}>
             {specialState !== null ? (
-              <Warning tone="orange">仓库正处于 {specialState} 状态，暂不能提交。</Warning>
+              <Warning tone="orange">仓库正处于 {specialState} 状态，暂不能提交或推送。</Warning>
             ) : hasConflicts ? (
-              <Warning tone="red">存在未解决的冲突，请先解决后再提交。</Warning>
+              <Warning tone="red">存在未解决的冲突，请先解决后再继续。</Warning>
             ) : (
-              <Text size="xs" c="dimmed">已暂存 {staged.length} 项</Text>
+              <Text size="xs" c="dimmed">{syncSummaryText(staged.length, snapshot.repo)}</Text>
             )}
           </Box>
           <Group gap={6} wrap="nowrap" style={{ flex: 'none' }}>
-            <Text size="xs" c="dimmed">⌘↵</Text>
+            {primaryAction.kind === 'commit' && <Text size="xs" c="dimmed">⌘↵</Text>}
             <Tooltip label="AI 生成提交信息" withArrow>
               <ActionIcon
                 type="button"
@@ -136,7 +174,9 @@ export function StagingPane({
                 <Sparkles size={14} />
               </ActionIcon>
             </Tooltip>
-            <Button size="xs" loading={submitting} disabled={!canSubmit} onClick={() => void submit()}>提交</Button>
+            {primaryAction.kind === 'commit' ? primaryButton : (
+              <Tooltip label={primaryAction.tooltip} withArrow>{primaryButton}</Tooltip>
+            )}
           </Group>
         </Group>
       </Box>

@@ -74,13 +74,6 @@ export function ChangelistPane({
         </Group>
         <Group gap={4} wrap="nowrap" style={{ flex: 'none' }}>
           <IconAction
-            label="新建清单"
-            disabled={isBusy || Object.keys(snapshot.files).length === 0}
-            onClick={onNewChangelist}
-          >
-            <LayersPlus size={14} />
-          </IconAction>
-          <IconAction
             label="清理全部无变更"
             disabled={isBusy || snapshot.changelists.length === 0}
             onClick={onPruneAll}
@@ -93,6 +86,13 @@ export function ChangelistPane({
             onClick={onFetchArchives}
           >
             <CloudDownload size={14} />
+          </IconAction>
+          <IconAction
+            label="新建清单"
+            disabled={isBusy || Object.keys(snapshot.files).length === 0}
+            onClick={onNewChangelist}
+          >
+            <LayersPlus size={14} />
           </IconAction>
         </Group>
       </Group>
