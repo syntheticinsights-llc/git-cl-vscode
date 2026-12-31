@@ -3,7 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ChangelistStore } from '../../src/core/changelists/changelistStore';
-import { ConfigStore, DEFAULT_EDITOR_URL_TEMPLATE } from '../../src/server/config';
+import { ConfigStore, DEFAULT_COMMIT_MESSAGE_COMMAND, DEFAULT_EDITOR_URL_TEMPLATE } from '../../src/server/config';
 import type { ChangelistSnapshot } from '../../src/server/snapshot';
 import { commitAll } from '../helpers/gitRepo';
 import { createScanRoot, initRepo, repoQuery, startTestServer, TestServer } from './helpers';
@@ -36,8 +36,12 @@ describe('git-cl web server config and repositories', () => {
 			scanRoots: ['~/Dev/GitHub'],
 			favorites: [],
 			openInCurrentWindow: true,
+			commitMessageCommand: DEFAULT_COMMIT_MESSAGE_COMMAND,
 		});
+		expect(new ConfigStore(missingPath, {}).read().commitMessageCommand).toBe('opencode run --archived');
 		expect(new ConfigStore(missingPath, { GIT_CL_SCAN_ROOTS: ' /one , /two ' }).read().scanRoots).toEqual(['/one', '/two']);
+		expect(new ConfigStore(missingPath, { GIT_CL_COMMIT_MESSAGE_COMMAND: 'env-gen --msg-only' }).read().commitMessageCommand)
+			.toBe('env-gen --msg-only');
 
 		const scanRoot = createScanRoot();
 		roots.push(scanRoot);
@@ -61,13 +65,14 @@ describe('git-cl web server config and repositories', () => {
 			scanRoots: [scanRoot],
 			panelHtml: '<!doctype html><body>panel-marker</body>',
 		});
-		const settings = await server.request<{ editorUrlTemplate: string; scanRoots: string[]; favorites: string[]; openInCurrentWindow: boolean }>('GET', '/api/settings');
+		const settings = await server.request<{ editorUrlTemplate: string; scanRoots: string[]; favorites: string[]; openInCurrentWindow: boolean; commitMessageCommand: string }>('GET', '/api/settings');
 		expect(settings.status).toBe(200);
 		expect(settings.body).toEqual({
 			editorUrlTemplate: DEFAULT_EDITOR_URL_TEMPLATE,
 			scanRoots: [scanRoot],
 			favorites: [],
 			openInCurrentWindow: true,
+			commitMessageCommand: DEFAULT_COMMIT_MESSAGE_COMMAND,
 		});
 
 		const repos = await server.request<Array<Record<string, unknown>>>('GET', '/api/repos');
@@ -94,21 +99,28 @@ describe('git-cl web server config and repositories', () => {
 		const outsideFavorite = await server.request('POST', '/api/repos/favorite', { repo: outside.root, favorite: true });
 		expect(outsideFavorite.status).toBe(403);
 
-		const updated = await server.request<{ editorUrlTemplate: string; scanRoots: string[]; openInCurrentWindow: boolean }>('POST', '/api/settings', {
+		const updated = await server.request<{ editorUrlTemplate: string; scanRoots: string[]; openInCurrentWindow: boolean; commitMessageCommand: string }>('POST', '/api/settings', {
 			editorUrlTemplate: 'vscode://file/{path}:{line}',
 			scanRoots: [scanRoot],
 			openInCurrentWindow: false,
+			commitMessageCommand: ' custom-gen --msg-only ',
 		});
 		expect(updated.status).toBe(200);
 		expect(updated.body.editorUrlTemplate).toBe('vscode://file/{path}:{line}');
 		expect(updated.body.openInCurrentWindow).toBe(false);
+		expect(updated.body.commitMessageCommand).toBe('custom-gen --msg-only');
 		const stored = JSON.parse(fs.readFileSync(server.configPath, 'utf-8'));
 		expect(stored.editorUrlTemplate).toBe('vscode://file/{path}:{line}');
 		expect(stored.scanRoots).toEqual([scanRoot]);
 		expect(stored.openInCurrentWindow).toBe(false);
+		expect(stored.commitMessageCommand).toBe('custom-gen --msg-only');
+		expect(new ConfigStore(server.configPath, { GIT_CL_COMMIT_MESSAGE_COMMAND: 'env-gen' }).read().commitMessageCommand)
+			.toBe('custom-gen --msg-only');
 		expect((await server.request('POST', '/api/settings', { openInCurrentWindow: 'no' })).status).toBe(400);
 		expect((await server.request('POST', '/api/settings', { editorUrlTemplate: '' })).status).toBe(400);
 		expect((await server.request('POST', '/api/settings', { scanRoots: [] })).status).toBe(400);
+		expect((await server.request('POST', '/api/settings', { commitMessageCommand: '   ' })).status).toBe(400);
+		expect((await server.request('POST', '/api/settings', { commitMessageCommand: 42 })).status).toBe(400);
 
 		const panel = await server.getText('/');
 		expect(panel.status).toBe(200);

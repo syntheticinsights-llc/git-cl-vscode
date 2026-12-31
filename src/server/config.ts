@@ -8,10 +8,12 @@ export interface WebConfig {
 	scanRoots: string[];
 	favorites: string[];
 	openInCurrentWindow: boolean;
+	commitMessageCommand: string;
 }
 
 export const DEFAULT_EDITOR_URL_TEMPLATE = 'vscode://vscode-remote/ssh-remote+watson@mini-fast/{path}:{line}';
 export const DEFAULT_SCAN_ROOT = '~/Dev/GitHub';
+export const DEFAULT_COMMIT_MESSAGE_COMMAND = 'opencode run --archived';
 
 export function defaultConfigPath(): string {
 	return path.join(os.homedir(), '.git-cl-web', 'config.json');
@@ -81,10 +83,18 @@ export class ConfigStore {
 			scanRoots: nonEmptyStringArray(stored.scanRoots) ?? envScanRoots(this.env) ?? [DEFAULT_SCAN_ROOT],
 			favorites: stringArray(stored.favorites) ?? [],
 			openInCurrentWindow: typeof stored.openInCurrentWindow === 'boolean' ? stored.openInCurrentWindow : true,
+			commitMessageCommand: nonEmptyString(stored.commitMessageCommand)
+				?? nonEmptyString(this.env.GIT_CL_COMMIT_MESSAGE_COMMAND)
+				?? DEFAULT_COMMIT_MESSAGE_COMMAND,
 		};
 	}
 
-	updateSettings(patch: { editorUrlTemplate?: string; scanRoots?: string[]; openInCurrentWindow?: boolean }): WebConfig {
+	updateSettings(patch: {
+		editorUrlTemplate?: string;
+		scanRoots?: string[];
+		openInCurrentWindow?: boolean;
+		commitMessageCommand?: string;
+	}): WebConfig {
 		const stored = this.readStored();
 		const next: WebConfig = {
 			editorUrlTemplate: patch.editorUrlTemplate
@@ -97,6 +107,10 @@ export class ConfigStore {
 			favorites: stringArray(stored.favorites) ?? [],
 			openInCurrentWindow: patch.openInCurrentWindow
 				?? (typeof stored.openInCurrentWindow === 'boolean' ? stored.openInCurrentWindow : true),
+			commitMessageCommand: nonEmptyString(patch.commitMessageCommand)
+				?? nonEmptyString(stored.commitMessageCommand)
+				?? nonEmptyString(this.env.GIT_CL_COMMIT_MESSAGE_COMMAND)
+				?? DEFAULT_COMMIT_MESSAGE_COMMAND,
 		};
 		this.write(next);
 		return this.read();
@@ -112,6 +126,7 @@ export class ConfigStore {
 			scanRoots: nonEmptyStringArray(stored.scanRoots) ?? current.scanRoots,
 			favorites,
 			openInCurrentWindow: typeof stored.openInCurrentWindow === 'boolean' ? stored.openInCurrentWindow : current.openInCurrentWindow,
+			commitMessageCommand: nonEmptyString(stored.commitMessageCommand) ?? current.commitMessageCommand,
 		};
 		this.write(next);
 		return this.read();
@@ -134,6 +149,7 @@ export class ConfigStore {
 			scanRoots: config.scanRoots,
 			favorites: config.favorites,
 			openInCurrentWindow: config.openInCurrentWindow,
+			commitMessageCommand: config.commitMessageCommand,
 		};
 		writeFileAtomic(this.filePath, JSON.stringify(payload, null, 2) + '\n');
 	}

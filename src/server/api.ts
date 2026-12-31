@@ -23,6 +23,7 @@ import {
 	revertFilesToHead,
 } from '../core/git/gitUtils';
 import { withLock } from '../core/lock';
+import { generateCommitMessage } from '../core/staging/commitMessageGenerator';
 import { commitStagedChanges, readStagedSnapshot } from '../core/staging/stagedCommit';
 import { stageStagingPaths, unstageAllStaged, unstageStagingPaths } from '../core/staging/stagingOperations';
 import { WebConfig } from './config';
@@ -58,6 +59,7 @@ export interface SettingsPatch {
 	editorUrlTemplate?: string;
 	scanRoots?: string[];
 	openInCurrentWindow?: boolean;
+	commitMessageCommand?: string;
 }
 
 export interface RepoFavoriteUpdate {
@@ -72,6 +74,7 @@ export interface ApiHost {
 	readSettings(): WebConfig | Promise<WebConfig>;
 	updateSettings(patch: SettingsPatch): WebConfig | Promise<WebConfig>;
 	openFile(request: { filePath: string; line: number }): Promise<EditorOpenResult> | EditorOpenResult;
+	generateCommitMessage?: (repo: string, command: string) => Promise<string>;
 }
 
 const KNOWN_PATHS = new Set([
@@ -90,6 +93,7 @@ const KNOWN_PATHS = new Set([
 	'/api/unstage',
 	'/api/unstage-all',
 	'/api/commit',
+	'/api/commit/generate',
 	'/api/archive/create',
 	'/api/archive/push',
 	'/api/archive/fetch',
@@ -257,6 +261,12 @@ async function routeRequest(request: ApiRequest, host: ApiHost): Promise<ApiResp
 			if ('openInCurrentWindow' in body) {
 				patch.openInCurrentWindow = requireBoolean(body, 'openInCurrentWindow');
 			}
+			if ('commitMessageCommand' in body) {
+				if (typeof body.commitMessageCommand !== 'string' || !body.commitMessageCommand.trim()) {
+					throw new ApiError(400, 'commitMessageCommand must be a non-empty string.');
+				}
+				patch.commitMessageCommand = body.commitMessageCommand.trim();
+			}
 			return ok(await host.updateSettings(patch));
 		}
 		case 'GET /api/repos':
@@ -417,6 +427,24 @@ async function routeRequest(request: ApiRequest, host: ApiHost): Promise<ApiResp
 				await commitStagedChanges(repo, message);
 			});
 			return ok({ ok: true });
+		}
+		case 'POST /api/commit/generate': {
+			const body = requireBody(request);
+			const repo = await repoFromBody(host, body);
+			const snapshot = await readStagedSnapshot(repo);
+			if (snapshot.hasConflicts) {
+				throw new ApiError(409, 'Cannot generate commit message while there are unresolved conflicts.', 'CONFLICTS', { files: snapshot.files });
+			}
+			if (!snapshot.hasStaged) {
+				throw new ApiError(400, 'No staged changes to commit.', 'NOTHING_STAGED');
+			}
+			const settings = await host.readSettings();
+			const command = settings.commitMessageCommand.trim();
+			if (!command) {
+				throw new ApiError(400, 'Commit message generator command is not configured.', 'COMMIT_GENERATOR_UNCONFIGURED');
+			}
+			const message = await (host.generateCommitMessage ?? generateCommitMessage)(repo, command);
+			return ok({ message });
 		}
 		case 'POST /api/archive/create': {
 			const body = requireBody(request);

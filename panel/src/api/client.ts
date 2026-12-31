@@ -24,12 +24,14 @@ export interface WebConfig {
   scanRoots: string[];
   favorites: string[];
   openInCurrentWindow: boolean;
+  commitMessageCommand: string;
 }
 
 export interface SettingsPatch {
   editorUrlTemplate?: string;
   scanRoots?: string[];
   openInCurrentWindow?: boolean;
+  commitMessageCommand?: string;
 }
 
 export interface OpenFileResult {
@@ -308,6 +310,10 @@ export function commitChanges(repo: string, message: string, fingerprint: string
   return postJson('/api/commit', { repo, message, fingerprint });
 }
 
+export function generateCommitMessage(repo: string): Promise<{ message: string }> {
+  return postJson('/api/commit/generate', { repo });
+}
+
 export function createArchive(
   repo: string,
   changelist: string,
@@ -368,6 +374,8 @@ export function describeFailure(caught: unknown): string {
       return '存在未解决的冲突，请先处理冲突后再试。';
     case 'NOTHING_STAGED':
       return '没有已暂存的更改可提交。';
+    case 'COMMIT_GENERATOR_UNCONFIGURED':
+      return '尚未配置提交信息生成命令，请先在设置中填写。';
     case 'ARCHIVE_NAME_CONFLICT':
       return '归档名称已存在，请换一个名称。';
     case 'ARCHIVE_STAGED_CHANGES': {

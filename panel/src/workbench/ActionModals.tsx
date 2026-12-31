@@ -529,10 +529,11 @@ export function SettingsModal({
 }: {
   readonly settings: WebConfig;
   readonly onClose: () => void;
-  readonly onSave: (patch: { editorUrlTemplate: string; scanRoots: string[]; openInCurrentWindow: boolean }) => Promise<ActionOutcome>;
+  readonly onSave: (patch: { editorUrlTemplate: string; scanRoots: string[]; openInCurrentWindow: boolean; commitMessageCommand: string }) => Promise<ActionOutcome>;
 }) {
   const [editorUrlTemplate, setEditorUrlTemplate] = useState(settings.editorUrlTemplate);
   const [openInCurrentWindow, setOpenInCurrentWindow] = useState(settings.openInCurrentWindow);
+  const [commitMessageCommand, setCommitMessageCommand] = useState(settings.commitMessageCommand);
   const [rootsText, setRootsText] = useState(settings.scanRoots.join('\n'));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -558,6 +559,7 @@ export function SettingsModal({
 
   const submit = async () => {
     const template = editorUrlTemplate.trim();
+    const command = commitMessageCommand.trim();
     const roots = rootsText.split(/[\n,]+/).map((root) => root.trim()).filter((root) => root.length > 0);
     if (template.length === 0) {
       setError('跳转模板不能为空。');
@@ -567,9 +569,13 @@ export function SettingsModal({
       setError('至少需要一个扫描目录。');
       return;
     }
+    if (command.length === 0) {
+      setError('提交信息生成命令不能为空。');
+      return;
+    }
     setBusy(true);
     setError(null);
-    const outcome = await onSave({ editorUrlTemplate: template, scanRoots: roots, openInCurrentWindow });
+    const outcome = await onSave({ editorUrlTemplate: template, scanRoots: roots, openInCurrentWindow, commitMessageCommand: command });
     setBusy(false);
     if (!outcome.ok) {
       setError(outcome.message ?? '保存失败。');
@@ -600,6 +606,13 @@ export function SettingsModal({
             description="支持 {path} 与 {line} 占位符，点击文件名时按此模板打开编辑器"
             value={editorUrlTemplate}
             onChange={(event) => setEditorUrlTemplate(event.currentTarget.value)}
+            size="xs"
+          />
+          <TextInput
+            label="提交信息生成命令"
+            description="通过 stdin 接收已暂存 diff 提示词并读取 stdout 作为提交信息，默认 opencode run --archived"
+            value={commitMessageCommand}
+            onChange={(event) => setCommitMessageCommand(event.currentTarget.value)}
             size="xs"
           />
           <Box>

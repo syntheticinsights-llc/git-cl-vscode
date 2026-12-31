@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 import { createPanelHost, type PanelFetchRequest, type PanelFetchResult, type PanelHostController } from 'vscode-panel-kit/host';
 import { findArchiveEntry } from '../../core/changelists/archiveStore';
 import { ApiError, ApiHost, ApiRequest, ApiResponse, dispatchApi, type SettingsPatch } from '../../server/api';
-import type { WebConfig } from '../../server/config';
+import { ConfigStore, type WebConfig } from '../../server/config';
 import { summarizeRepos } from '../../server/repos';
 import { openArchiveFileDiff } from '../diff/archiveDiff';
 import { openChangeDiff } from '../diff/changesDiff';
@@ -177,6 +177,7 @@ export class WorkbenchPanelHost implements vscode.WebviewViewProvider, vscode.Di
 			scanRoots: [],
 			favorites: this.favorites.getFavorites(),
 			openInCurrentWindow: true,
+			commitMessageCommand: new ConfigStore().read().commitMessageCommand,
 		};
 	}
 

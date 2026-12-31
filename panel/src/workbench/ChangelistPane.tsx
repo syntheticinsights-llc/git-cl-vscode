@@ -1,5 +1,5 @@
 import { Box, Group, Text } from '@mantine/core';
-import { CloudDownload, Eraser, Plus } from 'lucide-react';
+import { CloudDownload, Eraser, LayersPlus } from 'lucide-react';
 import { useMemo } from 'react';
 import type { ChangelistSnapshot } from '../api/client';
 import { ArchivedSectionRow, ArchiveRow, ChangelistRow, PrefixRow, UnassignedRow } from './GroupRows';
@@ -78,7 +78,7 @@ export function ChangelistPane({
             disabled={isBusy || Object.keys(snapshot.files).length === 0}
             onClick={onNewChangelist}
           >
-            <Plus size={14} />
+            <LayersPlus size={14} />
           </IconAction>
           <IconAction
             label="清理全部无变更"

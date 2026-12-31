@@ -5,7 +5,24 @@ const mocks = vi.hoisted(() => ({
 	joinPath: vi.fn(),
 	createPanelHost: vi.fn(),
 	dispatchApi: vi.fn(),
+	configRead: vi.fn(() => ({
+		editorUrlTemplate: '',
+		scanRoots: [],
+		favorites: [],
+		openInCurrentWindow: true,
+		commitMessageCommand: 'opencode run --archived',
+	})),
 }));
+
+vi.mock('../../../src/server/config', async importOriginal => {
+	const actual = await importOriginal<typeof import('../../../src/server/config')>();
+	return {
+		...actual,
+		ConfigStore: class {
+			read = mocks.configRead;
+		},
+	};
+});
 
 vi.mock('vscode', () => ({
 	Uri: { joinPath: mocks.joinPath, file: vi.fn() },
@@ -158,6 +175,18 @@ describe('WorkbenchPanelHost', () => {
 			headers: { 'content-type': 'application/json; charset=utf-8' },
 			body: '{"ok":true}',
 		});
+	});
+
+	it('reads commitMessageCommand from the shared config store for panel settings', async () => {
+		createHost();
+		mocks.dispatchApi.mockImplementation(async (_request: unknown, host: { readSettings: () => unknown }) => ({
+			status: 200,
+			body: await host.readSettings(),
+		}));
+		const result = await hostOptions().fetchHandler({ method: 'GET', path: '/api/settings' });
+		expect(result.status).toBe(200);
+		expect(JSON.parse(result.body)).toMatchObject({ commitMessageCommand: 'opencode run --archived' });
+		expect(mocks.configRead).toHaveBeenCalled();
 	});
 
 	it('parses JSON bodies and rejects malformed requests', async () => {

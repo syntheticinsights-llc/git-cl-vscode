@@ -3,12 +3,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiHost, ApiRequest, dispatchApi, type ApiResponse, type SettingsPatch } from '../../src/server/api';
 import type { WebConfig } from '../../src/server/config';
 import { RepoValidationError, type RepoSummary } from '../../src/server/repos';
+import { commitAll, createTestRepo } from '../helpers/gitRepo';
 
 const defaultConfig: WebConfig = {
 	editorUrlTemplate: 'vscode://template/{path}:{line}',
 	scanRoots: ['/scan'],
 	favorites: [],
 	openInCurrentWindow: true,
+	commitMessageCommand: 'opencode run --archived',
 };
 
 function request(
@@ -76,11 +78,114 @@ describe('dispatchApi host injection', () => {
 	it('validates and forwards the settings patch', async () => {
 		const { host, updateSettings } = createHost();
 		const response = await dispatchApi(
-			request('POST', '/api/settings', { body: { openInCurrentWindow: false, scanRoots: [' /a ', '/b'] } }),
+			request('POST', '/api/settings', { body: { openInCurrentWindow: false, scanRoots: [' /a ', '/b'], commitMessageCommand: ' gen --flag ' } }),
 			host
 		);
 		expect(response.status).toBe(200);
-		expect(updateSettings).toHaveBeenCalledWith({ openInCurrentWindow: false, scanRoots: ['/a', '/b'] });
+		expect(updateSettings).toHaveBeenCalledWith({
+			openInCurrentWindow: false,
+			scanRoots: ['/a', '/b'],
+			commitMessageCommand: 'gen --flag',
+		});
+		const blankCommand = await dispatchApi(
+			request('POST', '/api/settings', { body: { commitMessageCommand: '   ' } }),
+			host
+		);
+		expect(blankCommand.status).toBe(400);
+	});
+
+	it('generates a commit message from the current staged snapshot', async () => {
+		const repo = createTestRepo('git-cl-generate-');
+		try {
+			repo.write('a.txt', 'base\n');
+			commitAll(repo, 'initial');
+			repo.write('a.txt', 'changed\n');
+			repo.git('add', 'a.txt');
+			const generator = vi.fn(async () => 'feat: generated message');
+			const { host } = createHost({
+				resolveRepo: async () => repo.root,
+				readSettings: () => ({ ...defaultConfig, commitMessageCommand: ' my-gen --msg-only ' }),
+				generateCommitMessage: generator,
+			});
+			const response = await dispatchApi(
+				request('POST', '/api/commit/generate', { body: { repo: repo.root } }),
+				host
+			);
+			expect(response).toEqual({ status: 200, body: { message: 'feat: generated message' } });
+			expect(generator).toHaveBeenCalledWith(repo.root, 'my-gen --msg-only');
+		} finally {
+			repo.cleanup();
+		}
+	});
+
+	it('rejects commit message generation when nothing is staged or the command is blank', async () => {
+		const repo = createTestRepo('git-cl-generate-clean-');
+		try {
+			repo.write('a.txt', 'base\n');
+			commitAll(repo, 'initial');
+			const generator = vi.fn(async () => 'should not run');
+			const { host } = createHost({
+				resolveRepo: async () => repo.root,
+				generateCommitMessage: generator,
+			});
+			const nothingStaged = await dispatchApi(
+				request('POST', '/api/commit/generate', { body: { repo: repo.root } }),
+				host
+			);
+			expect(nothingStaged.status).toBe(400);
+			expect(nothingStaged.body).toMatchObject({ code: 'NOTHING_STAGED' });
+			expect(generator).not.toHaveBeenCalled();
+
+			repo.write('a.txt', 'changed\n');
+			repo.git('add', 'a.txt');
+			const { host: blankHost } = createHost({
+				resolveRepo: async () => repo.root,
+				readSettings: () => ({ ...defaultConfig, commitMessageCommand: '   ' }),
+				generateCommitMessage: generator,
+			});
+			const unconfigured = await dispatchApi(
+				request('POST', '/api/commit/generate', { body: { repo: repo.root } }),
+				blankHost
+			);
+			expect(unconfigured.status).toBe(400);
+			expect(unconfigured.body).toMatchObject({ code: 'COMMIT_GENERATOR_UNCONFIGURED' });
+			expect(generator).not.toHaveBeenCalled();
+		} finally {
+			repo.cleanup();
+		}
+	});
+
+	it('rejects commit message generation while the index has conflicts', async () => {
+		const repo = createTestRepo('git-cl-generate-conflict-');
+		try {
+			repo.write('a.txt', 'base\n');
+			commitAll(repo, 'base');
+			repo.git('checkout', '-q', '-b', 'feature');
+			repo.write('a.txt', 'feature\n');
+			commitAll(repo, 'feature');
+			repo.git('checkout', '-q', 'main');
+			repo.write('a.txt', 'main\n');
+			commitAll(repo, 'main');
+			try {
+				repo.git('merge', '-q', 'feature');
+			} catch {
+				// Expected merge conflict leaves unmerged entries in the index.
+			}
+			const generator = vi.fn(async () => 'should not run');
+			const { host } = createHost({
+				resolveRepo: async () => repo.root,
+				generateCommitMessage: generator,
+			});
+			const response = await dispatchApi(
+				request('POST', '/api/commit/generate', { body: { repo: repo.root } }),
+				host
+			);
+			expect(response.status).toBe(409);
+			expect(response.body).toMatchObject({ code: 'CONFLICTS' });
+			expect(generator).not.toHaveBeenCalled();
+		} finally {
+			repo.cleanup();
+		}
 	});
 
 	it('resolves the repo before updating favorites and composes the contract payload', async () => {

@@ -1,6 +1,6 @@
-import { Box, Button, Group, Text, Textarea } from '@mantine/core';
-import { List, ListTree, Minus, TriangleAlert } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { ActionIcon, Box, Button, Group, Text, Textarea, Tooltip } from '@mantine/core';
+import { List, ListTree, Minus, Sparkles, TriangleAlert } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ChangeEntry, ChangelistSnapshot } from '../api/client';
 import { ChangesTreeView } from './ChangesTree';
 import { IconAction } from './RowPrimitives';
@@ -29,6 +29,7 @@ export function StagingPane({
   onUnstage,
   onUnstageAll,
   onCommit,
+  onGenerateCommitMessage,
 }: {
   readonly snapshot: ChangelistSnapshot;
   readonly template: string;
@@ -41,11 +42,15 @@ export function StagingPane({
   readonly onUnstage: (paths: string[]) => void;
   readonly onUnstageAll: () => void;
   readonly onCommit: (message: string) => Promise<boolean>;
+  readonly onGenerateCommitMessage: () => Promise<string | null>;
 }) {
   const [message, setMessage] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [generating, setGenerating] = useState(false);
   const [viewMode, setViewMode] = useState<StagingViewMode>('tree');
   const repoRoot = snapshot.repo.root;
+  const repoRootRef = useRef(repoRoot);
+  repoRootRef.current = repoRoot;
   useEffect(() => { setMessage(''); }, [repoRoot]);
 
   const staged = snapshot.changes.staged;
@@ -54,6 +59,8 @@ export function StagingPane({
   const specialState = snapshot.repo.specialState;
   const canSubmit = snapshot.stagedSnapshot.hasStaged && message.trim().length > 0
     && specialState === null && !hasConflicts && !isBusy && !submitting;
+  const canGenerate = snapshot.stagedSnapshot.hasStaged
+    && specialState === null && !hasConflicts && !isBusy && !submitting && !generating;
 
   const submit = async () => {
     if (!canSubmit) return;
@@ -61,6 +68,15 @@ export function StagingPane({
     const ok = await onCommit(message.trim());
     setSubmitting(false);
     if (ok) setMessage('');
+  };
+
+  const generate = async () => {
+    if (!canGenerate) return;
+    const originRepoRoot = repoRoot;
+    setGenerating(true);
+    const generated = await onGenerateCommitMessage();
+    setGenerating(false);
+    if (generated !== null && repoRootRef.current === originRepoRoot) setMessage(generated);
   };
 
   const listMode = viewMode === 'list';
@@ -106,6 +122,20 @@ export function StagingPane({
           </Box>
           <Group gap={6} wrap="nowrap" style={{ flex: 'none' }}>
             <Text size="xs" c="dimmed">⌘↵</Text>
+            <Tooltip label="AI 生成提交信息" withArrow>
+              <ActionIcon
+                type="button"
+                aria-label="AI 生成提交信息"
+                variant="subtle"
+                color="gray"
+                size={26}
+                disabled={!canGenerate}
+                loading={generating}
+                onClick={() => void generate()}
+              >
+                <Sparkles size={14} />
+              </ActionIcon>
+            </Tooltip>
             <Button size="xs" loading={submitting} disabled={!canSubmit} onClick={() => void submit()}>提交</Button>
           </Group>
         </Group>

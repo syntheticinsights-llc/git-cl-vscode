@@ -261,7 +261,7 @@ export function App() {
     }
   };
 
-  const saveSettingsPatch = async (patch: { editorUrlTemplate: string; scanRoots: string[]; openInCurrentWindow: boolean }): Promise<ActionOutcome> => {
+  const saveSettingsPatch = async (patch: { editorUrlTemplate: string; scanRoots: string[]; openInCurrentWindow: boolean; commitMessageCommand: string }): Promise<ActionOutcome> => {
     try {
       const config = await api.saveSettings(patch);
       applySettings(config);
@@ -280,6 +280,17 @@ export function App() {
     if (snapshot === null || writableRepoRoot === null) return Promise.resolve(false);
     const fingerprint = snapshot.stagedSnapshot.fingerprint;
     return withRepo((root) => api.commitChanges(root, message, fingerprint), null);
+  };
+
+  const generateCommitMessage = async (): Promise<string | null> => {
+    if (writableRepoRoot === null) return null;
+    try {
+      const result = await api.generateCommitMessage(writableRepoRoot);
+      return result.message;
+    } catch (caught) {
+      notifications.show({ color: 'red', title: '生成失败', message: describeFailure(caught), withCloseButton: true });
+      return null;
+    }
   };
 
   const rowActions: WorkbenchActions = {
@@ -397,6 +408,7 @@ export function App() {
               onUnstage={unstage}
               onUnstageAll={unstageAllFiles}
               onCommit={commit}
+              onGenerateCommitMessage={generateCommitMessage}
             />
           </Box>
         )}
