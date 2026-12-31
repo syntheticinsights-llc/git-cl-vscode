@@ -22,23 +22,24 @@ import {
   RestoreArchiveModal,
   SettingsModal,
 } from './workbench/ActionModals';
-import { readUiState, writeUiState } from './host/vscodeHost';
-import { PaneSplitter } from './ui/PaneSplitter';
+import { readUiState, writeUiState } from 'vscode-panel-kit/client';
 import {
-  PANE_WIDTHS_STORAGE_KEY,
+  PaneSplitter,
   dragPaneWidth,
   parsePaneWidthPreference,
   resolvePaneLayout,
   type PaneEdge,
   type PaneLayout,
   type PaneWidthPreference,
-} from './ui/paneLayout';
+} from 'vscode-panel-kit/ui';
 import { ChangelistPane } from './workbench/ChangelistPane';
 import { FilesPane } from './workbench/FilesPane';
 import { EditorOpenContext, RowRevealContext } from './workbench/RowPrimitives';
 import { StagingPane } from './workbench/StagingPane';
 import { TopBar } from './workbench/TopBar';
 import type { ChangeSection, WorkbenchActions, WorkbenchSelection } from './workbench/treeData';
+
+const PANE_WIDTHS_STORAGE_KEY = 'git-cl.paneWidths';
 
 type SelectedFile =
   | { readonly pane: 'files'; readonly path: string }

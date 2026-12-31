@@ -1,5 +1,5 @@
 import { Box, Text } from '@mantine/core';
-import { Archive, CloudUpload, Eraser, FolderInput, Import, Inbox, Layers, Minus, Plus, RotateCcw, Trash2, Undo2, X } from 'lucide-react';
+import { Archive, CloudUpload, Eraser, Folder, FolderInput, FolderOpen, Import, Inbox, Layers, Minus, Plus, RotateCcw, Trash2, Undo2, X } from 'lucide-react';
 import { useState } from 'react';
 import type { ArchiveSummary } from '../api/client';
 import { FolderTypeIcon } from '../ui/FileIcon';
@@ -9,6 +9,7 @@ import {
   RowActionBar,
   RowActions,
   RowChevron,
+  RowChevronSlot,
   RowShell,
   ellipsisStyle,
   useRowReveal,
@@ -44,19 +45,25 @@ export function PrefixRow({ row, expanded, hasChildren }: {
   readonly hasChildren: boolean;
 }) {
   const reveal = useRowReveal(false);
+  const FolderIcon = expanded ? FolderOpen : Folder;
   return (
     <RowShell reveal={reveal} clickable>
-      <RowChevron expanded={expanded} hasChildren={hasChildren} />
-      <Text size="xs" fw={600} c="dimmed" title={row.prefix} style={{ flex: 1, ...ellipsisStyle }}>{row.label}</Text>
+      <RowChevronSlot>
+        <RowChevron expanded={expanded} hasChildren={hasChildren} />
+      </RowChevronSlot>
+      <FolderIcon size={14} color="var(--mantine-primary-color-filled)" style={{ flex: 'none' }} />
+      <Text size="xs" fw={600} title={row.prefix} style={{ flex: 1, ...ellipsisStyle }}>{row.label}</Text>
+      <Text size="xs" c="dimmed" style={{ flex: 'none' }}>{row.changelistCount}</Text>
     </RowShell>
   );
 }
 
-export function ChangelistRow({ row, selected, onSelect, actions }: {
+export function ChangelistRow({ row, selected, onSelect, actions, reserveChevronSlot = false }: {
   readonly row: Extract<TreeRowModel, { kind: 'changelist' }>;
   readonly selected: boolean;
   readonly onSelect: () => void;
   readonly actions: WorkbenchActions;
+  readonly reserveChevronSlot?: boolean;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const reveal = useRowReveal(menuOpen);
@@ -73,6 +80,7 @@ export function ChangelistRow({ row, selected, onSelect, actions }: {
   ];
   return (
     <RowShell reveal={reveal} selected={selected} clickable onClick={onSelect}>
+      {reserveChevronSlot && <RowChevronSlot />}
       <Layers size={14} color={selected ? 'var(--mantine-primary-color-filled)' : 'var(--mantine-color-dimmed)'} style={{ flex: 'none' }} />
       <RowLabel label={row.label} title={row.name} />
       {!reveal.revealed && (
@@ -91,14 +99,16 @@ export function ChangelistRow({ row, selected, onSelect, actions }: {
   );
 }
 
-export function UnassignedRow({ row, selected, onSelect }: {
+export function UnassignedRow({ row, selected, onSelect, reserveChevronSlot = false }: {
   readonly row: Extract<TreeRowModel, { kind: 'unassigned' }>;
   readonly selected: boolean;
   readonly onSelect: () => void;
+  readonly reserveChevronSlot?: boolean;
 }) {
   const reveal = useRowReveal(false);
   return (
     <RowShell reveal={reveal} selected={selected} clickable onClick={onSelect}>
+      {reserveChevronSlot && <RowChevronSlot />}
       <Inbox size={14} color={selected ? 'var(--mantine-primary-color-filled)' : 'var(--mantine-color-dimmed)'} style={{ flex: 'none' }} />
       <RowLabel label="未分配" />
       <Text size="xs" c="dimmed" style={{ flex: 'none' }}>{row.files.length}</Text>
@@ -114,9 +124,11 @@ export function ArchivedSectionRow({ row, expanded, hasChildren }: {
   const reveal = useRowReveal(false);
   return (
     <RowShell reveal={reveal} clickable>
-      <RowChevron expanded={expanded} hasChildren={hasChildren} />
+      <RowChevronSlot>
+        <RowChevron expanded={expanded} hasChildren={hasChildren} />
+      </RowChevronSlot>
       <Archive size={14} color="var(--mantine-color-dimmed)" style={{ flex: 'none' }} />
-      <Text size="xs" fw={600} c="dimmed" style={{ flex: 1, ...ellipsisStyle }}>归档分支</Text>
+      <Text size="xs" fw={600} style={{ flex: 1, ...ellipsisStyle }}>归档分支</Text>
       <Text size="xs" c="dimmed" style={{ flex: 'none' }}>{row.count}</Text>
     </RowShell>
   );
@@ -147,8 +159,16 @@ export function ScopeGroupRow({ expanded, hasChildren, label, labelDimmed = fals
   }
   return (
     <RowShell reveal={reveal} clickable>
-      <RowChevron expanded={expanded} hasChildren={hasChildren} />
-      {importOnly ? <Import size={14} color="var(--mantine-color-dimmed)" style={{ flex: 'none' }} /> : <FolderTypeIcon open={expanded} />}
+      <RowChevronSlot>
+        <RowChevron expanded={expanded} hasChildren={hasChildren} />
+      </RowChevronSlot>
+      {importOnly ? (
+        <span style={{ flex: 'none', width: 16, height: 16, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+          <Import size={14} color="var(--mantine-color-dimmed)" />
+        </span>
+      ) : (
+        <FolderTypeIcon open={expanded} />
+      )}
       <Box style={{ flex: 1, minWidth: 0, display: 'flex' }}>
         <RowLabel label={label} dimmed={labelDimmed} color={importOnly ? undefined : statusTextColor(status)} />
       </Box>
@@ -157,11 +177,12 @@ export function ScopeGroupRow({ expanded, hasChildren, label, labelDimmed = fals
   );
 }
 
-export function ArchiveRow({ row, selected, onSelect, actions }: {
+export function ArchiveRow({ row, selected, onSelect, actions, reserveChevronSlot = false }: {
   readonly row: Extract<TreeRowModel, { kind: 'archive' }>;
   readonly selected: boolean;
   readonly onSelect: () => void;
   readonly actions: WorkbenchActions;
+  readonly reserveChevronSlot?: boolean;
 }) {
   const reveal = useRowReveal(false);
   const { archive } = row;
@@ -173,6 +194,7 @@ export function ArchiveRow({ row, selected, onSelect, actions }: {
   );
   return (
     <RowShell reveal={reveal} selected={selected} clickable onClick={onSelect}>
+      {reserveChevronSlot && <RowChevronSlot />}
       <Archive size={14} color={selected ? 'var(--mantine-primary-color-filled)' : 'var(--mantine-color-dimmed)'} style={{ flex: 'none' }} />
       <RowLabel label={archive.name} />
       {!reveal.revealed && (
@@ -193,7 +215,9 @@ export function ArchiveFolderRow({ row, expanded, hasChildren }: {
   const reveal = useRowReveal(false);
   return (
     <RowShell reveal={reveal} clickable>
-      <RowChevron expanded={expanded} hasChildren={hasChildren} />
+      <RowChevronSlot>
+        <RowChevron expanded={expanded} hasChildren={hasChildren} />
+      </RowChevronSlot>
       <FolderTypeIcon open={expanded} />
       <RowLabel label={row.label} color={statusTextColor(row.status)} />
     </RowShell>
@@ -213,7 +237,9 @@ export function ChangeFolderRow({ row, expanded, hasChildren, isBusy, onStage, o
   const label = staged ? '取消暂存目录' : '暂存目录';
   return (
     <RowShell reveal={reveal} clickable>
-      <RowChevron expanded={expanded} hasChildren={hasChildren} />
+      <RowChevronSlot>
+        <RowChevron expanded={expanded} hasChildren={hasChildren} />
+      </RowChevronSlot>
       <FolderTypeIcon open={expanded} />
       <RowLabel label={row.label} color={statusTextColor(row.status)} />
       {reveal.revealed && (

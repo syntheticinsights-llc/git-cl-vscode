@@ -83,10 +83,18 @@ export function RowShell({
   );
 }
 
+export function RowChevronSlot({ children }: { readonly children?: ReactNode }) {
+  return (
+    <span style={{ flex: 'none', width: 12, height: 12, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+      {children}
+    </span>
+  );
+}
+
 export function RowChevron({ expanded, hasChildren }: { readonly expanded: boolean; readonly hasChildren: boolean }) {
   if (!hasChildren) return null;
   const Glyph = expanded ? ChevronDown : ChevronRight;
-  return <Glyph size={12} strokeWidth={2} color="var(--mantine-color-dimmed)" style={{ flex: 'none' }} />;
+  return <Glyph size={12} strokeWidth={2.2} color="var(--mantine-color-dimmed)" style={{ flex: 'none' }} />;
 }
 
 export function DirHint({ dir }: { readonly dir: string }) {

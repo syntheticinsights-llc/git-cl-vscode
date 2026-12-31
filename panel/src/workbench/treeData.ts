@@ -14,7 +14,7 @@ export type WorkbenchSelection =
   | { readonly kind: 'archive'; readonly name: string };
 
 export type TreeRowModel =
-  | { readonly kind: 'prefix'; readonly prefix: string; readonly label: string }
+  | { readonly kind: 'prefix'; readonly prefix: string; readonly label: string; readonly changelistCount: number }
   | { readonly kind: 'changelist'; readonly name: string; readonly label: string; readonly files: string[]; readonly stagedCount: number }
   | { readonly kind: 'unassigned'; readonly files: string[] }
   | { readonly kind: 'archivedSection'; readonly count: number }
@@ -218,6 +218,15 @@ export function stripGroupPrefix(parentPrefix: string, name: string): string {
   return name.slice(parentPrefix.length + 1) || name;
 }
 
+function countChangelists(nodes: readonly TreeNodeData[]): number {
+  let total = 0;
+  for (const node of nodes) {
+    if (rowOf(node).kind === 'changelist') total += 1;
+    if (node.children !== undefined) total += countChangelists(node.children);
+  }
+  return total;
+}
+
 function indexPrefixNodes(
   nodes: readonly PrefixGroupingNode[],
   path: string,
@@ -246,6 +255,7 @@ function indexPrefixNodes(
         kind: 'prefix',
         prefix: node.prefix,
         label: parentPrefix === null ? node.prefix : stripGroupPrefix(parentPrefix, node.prefix),
+        changelistCount: countChangelists(children),
       }, children));
     }
   }

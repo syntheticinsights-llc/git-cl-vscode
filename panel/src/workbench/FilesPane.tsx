@@ -93,6 +93,7 @@ export function FilesPane({
     return [];
   }, [selection, selectedChangelist, selectedArchive, archiveState, snapshot, listMode]);
 
+  const hasExpandable = useMemo(() => nodes.some((node) => (node.children?.length ?? 0) > 0), [nodes]);
   const defaults = useMemo(() => defaultExpandedState(nodes), [nodes]);
   const expansion = useTreeExpansion(defaults, `${repoRoot}:${selectionKey(selection)}`);
 
@@ -206,7 +207,7 @@ export function FilesPane({
             onExpandedStateChange={expansion.onExpandedStateChange}
             renderRow={({ row, expanded, hasChildren }) =>
               renderFilePaneRow(row, expanded, hasChildren, {
-                template, repoRoot, actions, listMode, selectedPath, onSelectFile,
+                template, repoRoot, actions, listMode, selectedPath, reserveChevronSlot: hasExpandable, onSelectFile,
               })
             }
           />
@@ -226,10 +227,11 @@ function renderFilePaneRow(
     readonly actions: WorkbenchActions;
     readonly listMode: boolean;
     readonly selectedPath: string | null;
+    readonly reserveChevronSlot: boolean;
     readonly onSelectFile: (path: string) => void;
   },
 ) {
-  const { actions, template, repoRoot, listMode, selectedPath, onSelectFile } = context;
+  const { actions, template, repoRoot, listMode, selectedPath, reserveChevronSlot, onSelectFile } = context;
   switch (row.kind) {
     case 'folder':
       return (
@@ -249,7 +251,8 @@ function renderFilePaneRow(
       return (
         <ChangelistFileRow
           row={row} actions={actions} template={template} repoRoot={repoRoot}
-          selected={selectedPath === row.path} onSelect={() => onSelectFile(row.path)}
+          selected={selectedPath === row.path} reserveChevronSlot={reserveChevronSlot}
+          onSelect={() => onSelectFile(row.path)}
         />
       );
     case 'archiveFolder':
@@ -258,7 +261,8 @@ function renderFilePaneRow(
       return (
         <ArchiveFileRow
           entry={row.entry} archiveName={row.archiveName} showDir={listMode} template={template} repoRoot={repoRoot}
-          selected={selectedPath === row.entry.path} onSelect={() => onSelectFile(row.entry.path)}
+          selected={selectedPath === row.entry.path} reserveChevronSlot={reserveChevronSlot}
+          onSelect={() => onSelectFile(row.entry.path)}
         />
       );
     default:

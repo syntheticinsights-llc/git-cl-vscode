@@ -8,7 +8,7 @@ import {
   openSourceFileInHost,
   openWorkingTreeDiffInHost,
 } from '../api/gitClHostActions';
-import { isVsCodeHost } from '../host/vscodeHost';
+import { isVsCodeHost } from 'vscode-panel-kit/client';
 import { buildEditorUrl } from '../ui/editorLink';
 import { FileTypeIcon } from '../ui/FileIcon';
 import { statusTextColor } from '../ui/theme';
@@ -20,6 +20,7 @@ import {
   RenameHint,
   RowActionBar,
   RowActions,
+  RowChevronSlot,
   RowShell,
   StatusLetter,
   ellipsisStyle,
@@ -86,6 +87,7 @@ export function FileRow({
   menuActions = [],
   busy = false,
   selected = false,
+  reserveChevronSlot = false,
   onSelect,
   onActivate,
 }: {
@@ -95,6 +97,7 @@ export function FileRow({
   readonly actions?: readonly RowAction[]; readonly menuActions?: readonly (RowAction & { readonly danger?: boolean })[];
   readonly busy?: boolean;
   readonly selected?: boolean;
+  readonly reserveChevronSlot?: boolean;
   readonly onSelect?: () => void;
   /** When set (VS Code host), activation notifies the host instead of navigating or calling /api/open. */
   readonly onActivate?: () => void;
@@ -149,6 +152,7 @@ export function FileRow({
         }
       }}
     >
+      {reserveChevronSlot && <RowChevronSlot />}
       <Anchor
         ref={linkRef}
         component="a"
@@ -197,11 +201,12 @@ export function ChangelistFileRow({
   template,
   repoRoot,
   selected = false,
+  reserveChevronSlot = false,
   onSelect,
 }: {
   readonly row: Extract<TreeRowModel, { kind: 'file' }>; readonly actions: WorkbenchActions;
   readonly template: string; readonly repoRoot: string;
-  readonly selected?: boolean; readonly onSelect?: () => void;
+  readonly selected?: boolean; readonly reserveChevronSlot?: boolean; readonly onSelect?: () => void;
 }) {
   const hostMode = isVsCodeHost();
   const code = row.info?.code;
@@ -243,6 +248,7 @@ export function ChangelistFileRow({
       menuActions={menuActions}
       busy={actions.isBusy}
       selected={selected}
+      reserveChevronSlot={reserveChevronSlot}
       onSelect={onSelect}
       onActivate={hostMode ? () => openWorkingTreeDiffInHost(repoRoot, row.path, row.renameFrom) : undefined}
     />
@@ -256,6 +262,7 @@ export function ArchiveFileRow({
   template,
   repoRoot,
   selected = false,
+  reserveChevronSlot = false,
   onSelect,
 }: {
   readonly entry: ArchiveFileEntry;
@@ -263,7 +270,7 @@ export function ArchiveFileRow({
   readonly showDir?: boolean;
   readonly template: string;
   readonly repoRoot: string;
-  readonly selected?: boolean; readonly onSelect?: () => void;
+  readonly selected?: boolean; readonly reserveChevronSlot?: boolean; readonly onSelect?: () => void;
 }) {
   const hostMode = isVsCodeHost();
   return (
@@ -277,6 +284,7 @@ export function ArchiveFileRow({
       deletions={entry.lineStats?.deletions ?? 0}
       status={entry.status}
       selected={selected}
+      reserveChevronSlot={reserveChevronSlot}
       onSelect={onSelect}
       onActivate={hostMode ? () => openArchiveDiffInHost(repoRoot, archiveName, entry.path) : undefined}
     />
@@ -291,11 +299,12 @@ export function ChangeFileRow({
   onStage,
   onUnstage,
   selected = false,
+  reserveChevronSlot = false,
   onSelect,
 }: {
   readonly row: Extract<TreeRowModel, { kind: 'changeFile' }>; readonly template: string; readonly repoRoot: string;
   readonly isBusy: boolean; readonly onStage: (paths: string[]) => void; readonly onUnstage: (paths: string[]) => void;
-  readonly selected?: boolean; readonly onSelect?: () => void;
+  readonly selected?: boolean; readonly reserveChevronSlot?: boolean; readonly onSelect?: () => void;
 }) {
   const hostMode = isVsCodeHost();
   const entry: ChangeEntry = row.entry;
@@ -335,6 +344,7 @@ export function ChangeFileRow({
       menuActions={menuActions}
       busy={isBusy}
       selected={selected}
+      reserveChevronSlot={reserveChevronSlot}
       onSelect={onSelect}
       onActivate={hostMode ? () => openChangeDiffInHost(repoRoot, entry, row.section) : undefined}
     />

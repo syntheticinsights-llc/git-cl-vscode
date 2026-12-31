@@ -8,6 +8,10 @@ import { viteSingleFile } from 'vite-plugin-singlefile';
  */
 export default defineConfig({
   plugins: [react(), viteSingleFile()],
+  resolve: {
+    // The file: dependency is a symlink to a checkout with its own node_modules; keep one copy.
+    dedupe: ['react', 'react-dom', '@mantine/core', '@mantine/hooks'],
+  },
   build: {
     outDir: '../dist',
     emptyOutDir: false,

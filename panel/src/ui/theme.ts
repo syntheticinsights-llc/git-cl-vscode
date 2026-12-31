@@ -1,42 +1,14 @@
-// TODO: Isomorphic to mule/panel/src/ui/theme.ts; extract a shared panel UI package once more tools reuse it or it grows.
-import { type CSSVariablesResolver, createTheme } from '@mantine/core';
+import type { CSSVariablesResolver } from '@mantine/core';
+import { panelBaseTheme, panelDarkVariables, panelLightVariables } from 'vscode-panel-kit/ui';
 
-export const gitClTheme = createTheme({
-  primaryColor: 'indigo',
-  black: '#1f2328',
-  white: '#ffffff',
-  fontSizes: {
-    xs: '13px',
-    sm: '14px',
-  },
-  fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-  fontFamilyMonospace: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-  colors: {
-    dark: [
-      '#e7e9ee',
-      '#c4c8d1',
-      '#9097a4',
-      '#68707e',
-      '#3d424d',
-      '#313640',
-      '#282c34',
-      '#1b1e24',
-      '#15171c',
-      '#121418',
-    ],
-  },
-  components: {
-    Button: { defaultProps: { size: 'xs' } },
-  },
-});
+export const gitClTheme = panelBaseTheme;
 
 /** Two surface layers: cool gray canvas in light, near-black canvas in dark, with a soft card on top. */
 export const gitClCssVariablesResolver: CSSVariablesResolver = () => ({
   variables: {},
   light: {
-    '--mantine-color-body': 'var(--mantine-color-gray-1)',
-    '--mantine-color-text': '#1f2328',
-    '--mantine-color-dimmed': '#57606a',
+    ...panelLightVariables,
+    '--vpk-border': 'var(--git-cl-border)',
     '--git-cl-surface': '#ffffff',
     '--git-cl-rail': '#f6f8fa',
     '--git-cl-border': '#d8dee4',
@@ -48,9 +20,8 @@ export const gitClCssVariablesResolver: CSSVariablesResolver = () => ({
     '--git-status-conflict': '#ad0707',
   },
   dark: {
-    '--mantine-color-body': 'var(--mantine-color-dark-9)',
-    '--mantine-color-text': '#e7e9ee',
-    '--mantine-color-dimmed': '#9da5b4',
+    ...panelDarkVariables,
+    '--vpk-border': 'var(--git-cl-border)',
     '--git-cl-surface': 'var(--mantine-color-dark-7)',
     '--git-cl-rail': 'var(--mantine-color-dark-8)',
     '--git-cl-border': 'var(--mantine-color-dark-6)',

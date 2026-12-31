@@ -31,6 +31,7 @@ export function ChangesTreeView({
   readonly onUnstage: (paths: string[]) => void;
 }) {
   const nodes = useMemo(() => buildChangesTree(entries, section, listMode), [entries, section, listMode]);
+  const hasExpandable = useMemo(() => nodes.some((node) => (node.children?.length ?? 0) > 0), [nodes]);
   const defaults = useMemo(() => defaultExpandedState(nodes), [nodes]);
   const expansion = useTreeExpansion(defaults, resetKey);
 
@@ -42,7 +43,7 @@ export function ChangesTreeView({
       onExpandedStateChange={expansion.onExpandedStateChange}
       renderRow={({ row, expanded, hasChildren }) =>
         renderChangeRow(row, expanded, hasChildren, {
-          template, repoRoot, isBusy, selectedPath, onSelectFile, onStage, onUnstage,
+          template, repoRoot, isBusy, selectedPath, reserveChevronSlot: hasExpandable, onSelectFile, onStage, onUnstage,
         })
       }
     />
@@ -54,6 +55,7 @@ function renderChangeRow(row: TreeRowModel, expanded: boolean, hasChildren: bool
   readonly repoRoot: string;
   readonly isBusy: boolean;
   readonly selectedPath: string | null;
+  readonly reserveChevronSlot: boolean;
   readonly onSelectFile: (path: string) => void;
   readonly onStage: (paths: string[]) => void;
   readonly onUnstage: (paths: string[]) => void;
@@ -71,6 +73,7 @@ function renderChangeRow(row: TreeRowModel, expanded: boolean, hasChildren: bool
         <ChangeFileRow
           row={row} template={context.template} repoRoot={context.repoRoot} isBusy={context.isBusy}
           selected={context.selectedPath === row.entry.path}
+          reserveChevronSlot={context.reserveChevronSlot}
           onSelect={() => context.onSelectFile(row.entry.path)}
           onStage={context.onStage} onUnstage={context.onUnstage}
         />

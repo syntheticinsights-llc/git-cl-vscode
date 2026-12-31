@@ -46,12 +46,16 @@ export function TreeView({
   onExpandedStateChange,
   renderRow,
   ariaLabel,
+  levelOffset = 22,
+  withLines = true,
 }: {
   readonly nodes: TreeNodeData[];
   readonly expandedState: Record<string, boolean>;
   readonly onExpandedStateChange: (state: Record<string, boolean>) => void;
   readonly renderRow: (info: TreeRowRenderInfo) => ReactNode;
   readonly ariaLabel: string;
+  readonly levelOffset?: number;
+  readonly withLines?: boolean;
 }) {
   const tree = useTree({ expandedState, onExpandedStateChange });
   const lineStyle = { '--tree-line-color': 'var(--git-cl-tree-line)' } as CSSProperties;
@@ -60,8 +64,8 @@ export function TreeView({
       aria-label={ariaLabel}
       data={nodes}
       tree={tree}
-      withLines
-      levelOffset={10}
+      withLines={withLines}
+      levelOffset={levelOffset}
       expandOnClick
       allowRangeSelection={false}
       style={lineStyle}

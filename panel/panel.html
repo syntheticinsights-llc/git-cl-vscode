@@ -21,6 +21,17 @@
         outline: none !important;
         box-shadow: none !important;
       }
+      /* VS Code style vertical indent guides: hide Mantine horizontal stubs, align vertical guides under parent chevrons, and span full subtree height. */
+      [data-tree-root][data-with-lines] li[role="treeitem"]:not([data-level="1"])::before {
+        display: none;
+      }
+      [data-tree-root][data-with-lines] ul > li[role="treeitem"]::after {
+        inset-inline-start: calc(var(--label-offset) - var(--level-offset) + 12px);
+      }
+      [data-tree-root][data-with-lines] ul > li[role="treeitem"]:last-child::after {
+        bottom: 0;
+        height: auto;
+      }
     </style>
   </head>
   <body>

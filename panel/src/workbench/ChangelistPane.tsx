@@ -43,6 +43,7 @@ export function ChangelistPane({
   readonly onFetchArchives: () => void;
 }) {
   const nodes = useMemo(() => buildChangelistIndexTree(snapshot), [snapshot]);
+  const hasExpandable = useMemo(() => nodes.some((node) => (node.children?.length ?? 0) > 0), [nodes]);
   const defaults = useMemo(() => defaultExpandedState(nodes), [nodes]);
   const expansion = useTreeExpansion(defaults, `${snapshot.repo.root}:index`);
   const isBusy = actions.isBusy;
@@ -101,6 +102,7 @@ export function ChangelistPane({
           nodes={nodes}
           expandedState={expansion.expandedState}
           onExpandedStateChange={expansion.onExpandedStateChange}
+          levelOffset={20}
           renderRow={({ row, expanded, hasChildren }) => {
             const selected = isSelectedRow(row, selection);
             switch (row.kind) {
@@ -113,6 +115,7 @@ export function ChangelistPane({
                     selected={selected}
                     onSelect={() => onSelect({ kind: 'changelist', name: row.name })}
                     actions={actions}
+                    reserveChevronSlot={hasExpandable}
                   />
                 );
               case 'unassigned':
@@ -121,6 +124,7 @@ export function ChangelistPane({
                     row={row}
                     selected={selected}
                     onSelect={() => onSelect({ kind: 'unassigned' })}
+                    reserveChevronSlot={hasExpandable}
                   />
                 );
               case 'archivedSection':
@@ -132,6 +136,7 @@ export function ChangelistPane({
                     selected={selected}
                     onSelect={() => onSelect({ kind: 'archive', name: row.archive.name })}
                     actions={actions}
+                    reserveChevronSlot={hasExpandable}
                   />
                 );
               default:

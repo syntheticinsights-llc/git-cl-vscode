@@ -24,7 +24,7 @@ import type {
   RestoreRisks,
   WebConfig,
 } from '../api/client';
-import { FramelessButton } from '../ui/FramelessControls';
+import { FramelessButton } from 'vscode-panel-kit/ui';
 
 /** Outcome of a modal submit that the parent performs; the modal keeps itself open on failure. */
 export interface ActionOutcome {

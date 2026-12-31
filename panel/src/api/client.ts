@@ -3,7 +3,7 @@
  * only lays the data out and forwards user intent.
  */
 
-import { isVsCodeHost, requestHostApi, type HostApiResponse } from '../host/vscodeHost';
+import { panelFetch } from 'vscode-panel-kit/client';
 
 export const UNASSIGNED_GROUP_KEY = '__unassigned__';
 
@@ -219,19 +219,9 @@ async function readJson<T>(response: Response): Promise<T> {
 }
 
 async function sendRequest<T>(method: string, path: string, body?: unknown): Promise<T> {
-  if (isVsCodeHost()) {
-    let response: HostApiResponse;
-    try {
-      response = await requestHostApi(method, path, body);
-    } catch (caught) {
-      const reason = caught instanceof Error ? caught.message : String(caught);
-      throw new ApiFailure(`无法连接后端服务：${reason}`, 0);
-    }
-    return unwrapPayload<T>(response.status, response.body);
-  }
   let response: Response;
   try {
-    response = await fetch(path, {
+    response = await panelFetch(path, {
       cache: 'no-store',
       ...(body === undefined ? {} : {
         method,

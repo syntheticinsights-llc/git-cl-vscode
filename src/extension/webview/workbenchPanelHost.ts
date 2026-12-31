@@ -1,6 +1,6 @@
-import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { createPanelHost, type PanelFetchRequest, type PanelFetchResult, type PanelHostController } from 'vscode-panel-kit/host';
 import { findArchiveEntry } from '../../core/changelists/archiveStore';
 import { ApiError, ApiHost, ApiRequest, ApiResponse, dispatchApi, type SettingsPatch } from '../../server/api';
 import type { WebConfig } from '../../server/config';
@@ -8,11 +8,13 @@ import { summarizeRepos } from '../../server/repos';
 import { openArchiveFileDiff } from '../diff/archiveDiff';
 import { openChangeDiff } from '../diff/changesDiff';
 import { openWorkingTreeDiff } from '../diff/workingTreeDiff';
-import { RepoFavorites } from '../workspace/repoFavorites';
-import { RepoWatcher } from '../workspace/repoWatcher';
+import type { RepoFavorites } from '../workspace/repoFavorites';
+import type { RepoWatcher } from '../workspace/repoWatcher';
 import { resolveKnownRepo } from './hostRepos';
-import { handleWebviewMessage, type HostToWebviewMessage, type WebviewHostActions } from './webviewProtocol';
-import { buildMissingPanelHtml, buildWebviewHtml, createCspNonce } from './webviewHtml';
+import { handleHostAction, type WebviewHostActions } from './webviewProtocol';
+
+export const OPEN_IN_EDITOR_COMMAND = 'git-cl.openInEditor';
+export const OPEN_DETACHED_WINDOW_COMMAND = 'git-cl.openDetachedWindow';
 
 const REPO_MUTATION_PATHS: ReadonlySet<string> = new Set([
 	'/api/changelist/add',
@@ -33,13 +35,30 @@ const REPO_MUTATION_PATHS: ReadonlySet<string> = new Set([
 
 const REFRESH_DEBOUNCE_MS = 200;
 
+interface PanelNavigationOpener {
+	openInEditor(): Promise<unknown>;
+	openDetachedWindow(): Promise<unknown>;
+}
+
+function errorText(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+function jsonResult(status: number, body: unknown): PanelFetchResult {
+	return {
+		status,
+		headers: { 'content-type': 'application/json; charset=utf-8' },
+		body: JSON.stringify(body),
+	};
+}
+
 /**
- * Bottom-panel WebviewView hosting the shared workbench panel. It reuses the same API dispatcher as
- * the HTTP server, routes file clicks to native VS Code diffs, and mirrors workspace changes back.
+ * Hosts the shared workbench panel in the bottom WebviewView and an optional singleton detached
+ * window, reusing the same API dispatcher as the HTTP server, routing file clicks to native VS Code
+ * diffs, and broadcasting workspace changes to every open target.
  */
-export class WorkbenchWebviewProvider implements vscode.WebviewViewProvider, vscode.Disposable {
-	private view: vscode.WebviewView | undefined;
-	private viewListeners: vscode.Disposable[] = [];
+export class WorkbenchPanelHost implements vscode.WebviewViewProvider, vscode.Disposable {
+	private readonly panelHost: PanelHostController;
 	private readonly subscriptions: vscode.Disposable[] = [];
 	private refreshTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -49,33 +68,47 @@ export class WorkbenchWebviewProvider implements vscode.WebviewViewProvider, vsc
 		private readonly extensionUri: vscode.Uri,
 		private readonly outputChannel?: vscode.OutputChannel
 	) {
+		this.panelHost = createPanelHost({
+			viewId: 'git-cl.workbenchView',
+			panelType: 'git-cl.workbenchPanel',
+			title: 'Changelists',
+			iconPath: vscode.Uri.joinPath(extensionUri, 'resources', 'changelists.svg'),
+			panelFile: () => path.join(this.extensionUri.fsPath, 'dist', 'panel.html'),
+			missingBuildHint: '请在 git-cl-vscode 目录执行 npm run build:panel，然后重新加载窗口。',
+			fetchHandler: request => this.handlePanelFetch(request),
+			getInitPayload: () => ({ activeRepo: this.watcher.getActiveRepoRoot() ?? null }),
+			onCustomMessage: (name, payload) => handleHostAction(name, payload, this.hostActions()),
+			onError: message => this.outputChannel?.appendLine(message),
+		});
 		this.subscriptions.push(
 			watcher.onDidChange(() => this.scheduleRefresh()),
+			watcher.onDidChangeRepos(() => this.scheduleRefresh()),
 			favorites.onDidChange(() => this.scheduleRefresh())
 		);
 	}
 
-	async resolveWebviewView(view: vscode.WebviewView): Promise<void> {
-		this.releaseView();
-		this.view = view;
-		view.webview.options = { enableScripts: true };
-		this.viewListeners.push(
-			view.webview.onDidReceiveMessage(message => {
-				void handleWebviewMessage(message, this.hostActions());
-			}),
-			view.onDidDispose(() => this.releaseView())
-		);
-		const panelFile = path.join(this.extensionUri.fsPath, 'dist', 'panel.html');
-		let html: string;
-		try {
-			const raw = await fs.promises.readFile(panelFile, 'utf-8');
-			html = buildWebviewHtml(raw, createCspNonce());
-		} catch {
-			html = buildMissingPanelHtml(panelFile);
-		}
-		if (this.view === view) {
-			view.webview.html = html;
-		}
+	get viewId(): string {
+		return this.panelHost.viewId;
+	}
+
+	get panelType(): string {
+		return this.panelHost.panelType;
+	}
+
+	resolveWebviewView(view: vscode.WebviewView): Promise<void> {
+		return this.panelHost.resolveWebviewView(view);
+	}
+
+	deserializeWebviewPanel(panel: vscode.WebviewPanel, state: unknown): Promise<void> {
+		return this.panelHost.deserializeWebviewPanel(panel, state);
+	}
+
+	openInEditor(): Promise<vscode.WebviewPanel> {
+		return this.panelHost.openInEditor();
+	}
+
+	openDetachedWindow(): Promise<vscode.WebviewPanel> {
+		return this.panelHost.openDetachedWindow();
 	}
 
 	dispose(): void {
@@ -83,40 +116,59 @@ export class WorkbenchWebviewProvider implements vscode.WebviewViewProvider, vsc
 			clearTimeout(this.refreshTimer);
 			this.refreshTimer = undefined;
 		}
-		this.releaseView();
+		this.panelHost.dispose();
 		for (const subscription of this.subscriptions) {
 			subscription.dispose();
 		}
 		this.subscriptions.length = 0;
 	}
 
-	private releaseView(): void {
-		for (const listener of this.viewListeners) {
-			listener.dispose();
-		}
-		this.viewListeners = [];
-		this.view = undefined;
-	}
-
 	private scheduleRefresh(): void {
-		if (!this.view) {
-			return;
-		}
 		if (this.refreshTimer) {
 			clearTimeout(this.refreshTimer);
 		}
 		this.refreshTimer = setTimeout(() => {
 			this.refreshTimer = undefined;
-			this.post({ type: 'refresh' });
+			this.panelHost.broadcastRefresh();
 		}, REFRESH_DEBOUNCE_MS);
 	}
 
-	private post(message: HostToWebviewMessage): void {
-		const view = this.view;
-		if (!view) {
-			return;
+	private async handlePanelFetch(request: PanelFetchRequest): Promise<PanelFetchResult> {
+		if (typeof request.method !== 'string' || request.method.trim().length === 0) {
+			return jsonResult(400, { error: 'Invalid API request.' });
 		}
-		void Promise.resolve(view.webview.postMessage(message)).catch(() => undefined);
+		let url: URL;
+		try {
+			url = new URL(request.path, 'http://git-cl.localhost');
+		} catch {
+			return jsonResult(400, { error: 'Invalid request path.' });
+		}
+		let body: unknown;
+		if (request.body !== undefined && request.body.length > 0) {
+			if (request.bodyIsBase64 === true) {
+				return jsonResult(400, { error: 'Invalid request body.' });
+			}
+			try {
+				body = JSON.parse(request.body);
+			} catch {
+				return jsonResult(400, { error: 'Invalid JSON body.' });
+			}
+		}
+		const apiRequest: ApiRequest = {
+			method: request.method.toUpperCase(),
+			pathname: url.pathname,
+			query: url.searchParams,
+			...(body !== undefined ? { body } : {}),
+		};
+		try {
+			const response = await dispatchApi(apiRequest, this.createApiHost());
+			if (response.status >= 200 && response.status < 300) {
+				await this.notifyWatcherAfterWrite(apiRequest);
+			}
+			return jsonResult(response.status, response.body);
+		} catch (error: unknown) {
+			return jsonResult(500, { error: errorText(error) });
+		}
 	}
 
 	private currentSettings(): WebConfig {
@@ -151,14 +203,6 @@ export class WorkbenchWebviewProvider implements vscode.WebviewViewProvider, vsc
 		};
 	}
 
-	private async dispatchRequest(request: ApiRequest): Promise<ApiResponse> {
-		const response = await dispatchApi(request, this.createApiHost());
-		if (response.status >= 200 && response.status < 300) {
-			await this.notifyWatcherAfterWrite(request);
-		}
-		return response;
-	}
-
 	/** Invalidates native diffs and refreshes the panel after a successful panel write. */
 	private async notifyWatcherAfterWrite(request: ApiRequest): Promise<void> {
 		if (request.method.toUpperCase() !== 'POST' || !REPO_MUTATION_PATHS.has(request.pathname)) {
@@ -177,16 +221,12 @@ export class WorkbenchWebviewProvider implements vscode.WebviewViewProvider, vsc
 		try {
 			await this.watcher.notifyMutation(repoRoot);
 		} catch (error: unknown) {
-			const message = error instanceof Error ? error.message : String(error);
-			this.outputChannel?.appendLine(`git-cl: watcher refresh after panel write failed: ${message}`);
+			this.outputChannel?.appendLine(`git-cl: watcher refresh after panel write failed: ${errorText(error)}`);
 		}
 	}
 
 	private hostActions(): WebviewHostActions {
 		return {
-			postMessage: message => this.post(message),
-			dispatch: request => this.dispatchRequest(request),
-			getActiveRepoRoot: () => this.watcher.getActiveRepoRoot() ?? null,
 			selectRepository: repoRoot => this.watcher.selectRepository(repoRoot),
 			resolveRepo: async input => resolveKnownRepo(this.watcher.getRepos(), input),
 			openWorkingDiff: async (repo, filePath, renameFrom) => {
@@ -209,6 +249,13 @@ export class WorkbenchWebviewProvider implements vscode.WebviewViewProvider, vsc
 			reportError: message => this.outputChannel?.appendLine(message),
 		};
 	}
+}
+
+export function registerPanelNavigationCommands(opener: PanelNavigationOpener): vscode.Disposable[] {
+	return [
+		vscode.commands.registerCommand(OPEN_IN_EDITOR_COMMAND, () => opener.openInEditor()),
+		vscode.commands.registerCommand(OPEN_DETACHED_WINDOW_COMMAND, () => opener.openDetachedWindow()),
+	];
 }
 
 async function openFileUri(uri: vscode.Uri, line: number): Promise<void> {

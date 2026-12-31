@@ -13,7 +13,8 @@
     "lucide-react": "^1.96.0",
     "material-file-icons": "^2.4.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "vscode-panel-kit": "file:../../vscode-panel-kit"
   },
   "devDependencies": {
     "@types/react": "^19.3.3",

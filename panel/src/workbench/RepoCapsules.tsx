@@ -1,4 +1,4 @@
-import { ActionIcon, Box, Button, Group, Text } from '@mantine/core';
+import { ActionIcon, Box, Button, Group, Menu, Text } from '@mantine/core';
 import { ChevronDown, ChevronUp, Star } from 'lucide-react';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { RepoSummary } from '../api/client';
@@ -32,7 +32,7 @@ function RepoCapsule({
   readonly onToggleFavorite: () => void;
 }) {
   const reveal = useRowReveal(false);
-  const showStar = !hidden && (repo.favorite || selected || reveal.revealed);
+  const showStar = !hidden && repo.favorite;
   const branchText = repo.branch ?? '无分支';
   const background = selected
     ? 'var(--mantine-primary-color-light)'
@@ -40,67 +40,80 @@ function RepoCapsule({
       ? 'var(--mantine-color-default-hover)'
       : 'transparent';
   return (
-    <Box
-      ref={reveal.ref}
-      data-repo-root={repo.root}
-      role="button"
-      tabIndex={hidden ? -1 : 0}
-      aria-pressed={selected}
-      aria-hidden={hidden || undefined}
-      title={`${repo.name} (${branchText}) · ${repo.changedCount} 个变更\n${repo.root}`}
-      onClick={hidden ? undefined : onSelect}
-      onKeyDown={(event) => {
-        if (hidden || (event.key !== 'Enter' && event.key !== ' ')) return;
-        event.preventDefault();
-        onSelect();
-      }}
-      onFocusCapture={reveal.onFocusCapture}
-      onBlurCapture={reveal.onBlurCapture}
-      style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: 5,
-        height: 26,
-        padding: '0 8px',
-        flex: 'none',
-        maxWidth: 220,
-        borderRadius: 999,
-        border: `1px solid ${selected ? 'var(--mantine-primary-color-filled)' : 'var(--git-cl-border)'}`,
-        backgroundColor: background,
-        cursor: hidden ? undefined : 'pointer',
-        userSelect: 'none',
-        whiteSpace: 'nowrap',
-        outline: 'none',
-        visibility: hidden ? 'hidden' : 'visible',
-        pointerEvents: hidden ? 'none' : undefined,
-      }}
-    >
-      {showStar && (
-        <ActionIcon
-          type="button"
-          aria-label={repo.favorite ? '取消收藏' : '收藏仓库'}
-          variant="subtle"
-          color={repo.favorite ? 'yellow' : 'gray'}
-          size={16}
-          disabled={isBusy}
-          onClick={(event) => {
+    <Menu withinPortal disabled={isBusy}>
+      <Menu.ContextMenu>
+        <Box
+          ref={reveal.ref}
+          data-repo-root={repo.root}
+          role="button"
+          tabIndex={hidden ? -1 : 0}
+          aria-pressed={selected}
+          aria-hidden={hidden || undefined}
+          title={`${repo.name} (${branchText}) · ${repo.changedCount} 个变更\n${repo.root}`}
+          onClick={hidden ? undefined : onSelect}
+          onKeyDown={(event) => {
+            if (hidden || (event.key !== 'Enter' && event.key !== ' ')) return;
             event.preventDefault();
-            event.stopPropagation();
-            onToggleFavorite();
+            onSelect();
+          }}
+          onFocusCapture={reveal.onFocusCapture}
+          onBlurCapture={reveal.onBlurCapture}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 5,
+            height: 26,
+            padding: '0 8px',
+            flex: 'none',
+            maxWidth: 220,
+            borderRadius: 999,
+            border: `1px solid ${selected ? 'var(--mantine-primary-color-filled)' : 'var(--git-cl-border)'}`,
+            backgroundColor: background,
+            cursor: hidden ? undefined : 'pointer',
+            userSelect: 'none',
+            whiteSpace: 'nowrap',
+            outline: 'none',
+            visibility: hidden ? 'hidden' : 'visible',
+            pointerEvents: hidden ? 'none' : undefined,
           }}
         >
-          <Star size={11} fill={repo.favorite ? 'currentColor' : 'none'} />
-        </ActionIcon>
-      )}
-      <Text size="xs" fw={selected ? 600 : 500} style={{ whiteSpace: 'nowrap', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
-        {repo.name}
-      </Text>
-      {repo.changedCount > 0 && (
-        <Text size="xs" c="dimmed" style={{ flex: 'none', fontVariantNumeric: 'tabular-nums' }}>
-          {repo.changedCount}
-        </Text>
-      )}
-    </Box>
+          {showStar && (
+            <ActionIcon
+              type="button"
+              aria-label="取消收藏"
+              variant="subtle"
+              color="yellow"
+              size={16}
+              disabled={isBusy}
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                onToggleFavorite();
+              }}
+            >
+              <Star size={11} fill="currentColor" />
+            </ActionIcon>
+          )}
+          <Text size="xs" fw={500} style={{ whiteSpace: 'nowrap', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {repo.name}
+          </Text>
+          {repo.changedCount > 0 && (
+            <Text size="xs" c="dimmed" style={{ flex: 'none', fontVariantNumeric: 'tabular-nums' }}>
+              {repo.changedCount}
+            </Text>
+          )}
+        </Box>
+      </Menu.ContextMenu>
+      <Menu.Dropdown onClick={(event) => event.stopPropagation()}>
+        <Menu.Item
+          leftSection={<Star size={13} fill={repo.favorite ? 'currentColor' : 'none'} />}
+          disabled={isBusy}
+          onClick={onToggleFavorite}
+        >
+          {repo.favorite ? '取消收藏' : '收藏仓库'}
+        </Menu.Item>
+      </Menu.Dropdown>
+    </Menu>
   );
 }
 

@@ -169,6 +169,9 @@ importers:
       jsonc-parser:
         specifier: ^3.3.1
         version: 3.3.1
+      vscode-panel-kit:
+        specifier: file:../vscode-panel-kit
+        version: file:../vscode-panel-kit(@types/vscode@1.107.0)
     devDependencies:
       '@types/node':
         specifier: ^25.5.2
@@ -1568,6 +1571,26 @@ packages:
       jsdom:
         optional: true
 
+  vscode-panel-kit@file:../vscode-panel-kit:
+    resolution: {directory: ../vscode-panel-kit, type: directory}
+    peerDependencies:
+      '@mantine/core': '>=9'
+      '@mantine/hooks': '>=9'
+      '@types/vscode': '*'
+      react: '>=19'
+      vscode: '*'
+    peerDependenciesMeta:
+      '@mantine/core':
+        optional: true
+      '@mantine/hooks':
+        optional: true
+      '@types/vscode':
+        optional: true
+      react:
+        optional: true
+      vscode:
+        optional: true
+
   why-is-node-running@3.2.1:
     resolution: {integrity: sha512-Tb2FUhB4vUsGQlfSquQLYkApkuPAFQXGFzxWKHHumVz2dK+X1RUm/HnID4+TfIGYJ1kTcwOaCk/buYCEJr6YjQ==}
     engines: {node: '>=20.11'}
@@ -2717,6 +2740,10 @@ snapshots:
       '@vitest/coverage-v8': 5.0.3(vitest@5.0.3)
     transitivePeerDependencies:
       - msw
+
+  vscode-panel-kit@file:../vscode-panel-kit(@types/vscode@1.107.0):
+    optionalDependencies:
+      '@types/vscode': 1.107.0
 
   why-is-node-running@3.2.1: {}
 

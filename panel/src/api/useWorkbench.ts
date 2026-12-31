@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { isVsCodeHost, onHostRefresh, waitForHostInit } from '../host/vscodeHost';
+import { isVsCodeHost, onHostRefresh, waitForHostInit } from 'vscode-panel-kit/client';
 import { notifyHostSelectRepo } from './gitClHostActions';
 import {
   describeFailure,
@@ -126,11 +126,11 @@ export function useWorkbench() {
     let cancelled = false;
     const start = async () => {
       if (hostMode) {
-        const activeRepo = await waitForHostInit();
+        const init = await waitForHostInit<{ activeRepo: string | null }>();
         if (cancelled) {
           return;
         }
-        initialRepoRef.current = activeRepo;
+        initialRepoRef.current = init?.activeRepo ?? null;
       }
       if (cancelled) {
         return;

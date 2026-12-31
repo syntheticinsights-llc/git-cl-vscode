@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { DEFAULT_REVIEW_TEMPLATE, DEFAULT_REVIEW_TEMPLATE_FILE } from '../core/changelists/reviewPrompt';
-import { WorkbenchWebviewProvider } from './webview/workbenchWebviewProvider';
+import { registerPanelNavigationCommands, WorkbenchPanelHost } from './webview/workbenchPanelHost';
 import { RepoFavorites } from './workspace/repoFavorites';
 import { RepoWatcher } from './workspace/repoWatcher';
 
@@ -13,7 +13,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 	const favorites = new RepoFavorites(context.globalState);
 	const watcher = new RepoWatcher(context, outputChannel);
 	await watcher.start();
-	const workbenchView = new WorkbenchWebviewProvider(watcher, favorites, context.extensionUri, outputChannel);
+	const workbenchHost = new WorkbenchPanelHost(watcher, favorites, context.extensionUri, outputChannel);
 	const syncGitRootContext = (): void => {
 		void vscode.commands.executeCommand('setContext', 'git-cl:hasGitRoot', watcher.getRepos().length > 0);
 	};
@@ -22,11 +22,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 	context.subscriptions.push(
 		watcher,
 		favorites,
-		workbenchView,
+		workbenchHost,
 		watcher.onDidChangeRepos(syncGitRootContext),
-		vscode.window.registerWebviewViewProvider('git-cl.workbenchView', workbenchView, {
+		vscode.window.registerWebviewViewProvider(workbenchHost.viewId, workbenchHost, {
 			webviewOptions: { retainContextWhenHidden: true },
 		}),
+		vscode.window.registerWebviewPanelSerializer(workbenchHost.panelType, workbenchHost),
+		...registerPanelNavigationCommands(workbenchHost),
 		vscode.commands.registerCommand('git-cl.editReviewTemplate', async () => {
 			const gitRoot = watcher.getActiveRepoRoot();
 			if (gitRoot) {

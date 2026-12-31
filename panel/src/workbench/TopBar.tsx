@@ -2,7 +2,7 @@ import { ActionIcon, Box, Group, Select, Text, Tooltip } from '@mantine/core';
 import { GitBranch, RefreshCw, Settings, Star } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { RepoSummary } from '../api/client';
-import { isVsCodeHost } from '../host/vscodeHost';
+import { isVsCodeHost } from 'vscode-panel-kit/client';
 import { RepoCapsules } from './RepoCapsules';
 import { ellipsisStyle } from './RowPrimitives';
 
@@ -115,7 +115,7 @@ export function TopBar({
         ) : null}
       </Group>
       <Group gap={4} wrap="nowrap" style={{ flex: 'none' }}>
-        {(showRepoPicker || repoList.length <= 1) && current !== null && action(
+        {current !== null && action(
           favoriteLabel,
           <Star size={15} fill={current.favorite ? 'currentColor' : 'none'} />,
           () => onToggleFavorite(current),
