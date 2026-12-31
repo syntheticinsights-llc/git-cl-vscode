@@ -6,11 +6,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { describeFailure, fetchArchiveFiles, type ChangelistSnapshot } from '../api/client';
 import { ArchiveFileRow, ChangelistFileRow } from './FileRows';
 import { ArchiveFolderRow, ScopeGroupRow } from './GroupRows';
-import { ellipsisStyle, IconAction } from './RowPrimitives';
+import { ellipsisStyle, IconAction, LineStats } from './RowPrimitives';
 import {
+  archiveLineStatsOf,
   buildArchiveFileTree,
   buildScopeFileTree,
   defaultExpandedState,
+  lineStatsOf,
   type ArchiveLoadState,
   type ChangelistViewMode,
   type TreeRowModel,
@@ -102,17 +104,19 @@ export function FilesPane({
     : selection.kind === 'archive'
       ? (selectedArchive?.name ?? selection.name)
       : '未分配';
-  const fileCount = selection.kind === 'changelist'
-    ? (selectedChangelist?.files.length ?? 0)
-    : selection.kind === 'archive'
-      ? (selectedArchive?.fileCount ?? 0)
-      : snapshot.unassigned.length;
-  const stagedCount = selection.kind === 'changelist' ? (selectedChangelist?.stagedCount ?? 0) : 0;
   const activePaths = selection.kind === 'changelist'
     ? (selectedChangelist?.files ?? [])
     : selection.kind === 'unassigned'
       ? snapshot.unassigned
       : [];
+  const activeLineStats = lineStatsOf(activePaths, snapshot.files);
+  const lineStats = selection.kind === 'archive'
+    ? (archiveState?.status === 'ready' ? archiveLineStatsOf(archiveState.files) : null)
+    : activeLineStats;
+  const fileCount = selection.kind === 'archive'
+    ? (selectedArchive?.fileCount ?? 0)
+    : activeLineStats.fileCount;
+  const stagedCount = selection.kind === 'changelist' ? (selectedChangelist?.stagedCount ?? 0) : 0;
 
   return (
     <Box
@@ -132,16 +136,19 @@ export function FilesPane({
         px={10}
         style={{ height: 36, flex: 'none', minWidth: 0, borderBottom: '1px solid var(--git-cl-border)' }}
       >
-        <Group gap={6} wrap="nowrap" style={{ flex: 1, minWidth: 0 }}>
+        <Group gap={6} wrap="nowrap" style={{ flex: 1, minWidth: 0, overflow: 'hidden' }}>
           {selection.kind === 'changelist' && <Layers size={14} color="var(--mantine-color-dimmed)" style={{ flex: 'none' }} />}
           {selection.kind === 'unassigned' && <Inbox size={14} color="var(--mantine-color-dimmed)" style={{ flex: 'none' }} />}
           {selection.kind === 'archive' && <Archive size={14} color="var(--mantine-color-dimmed)" style={{ flex: 'none' }} />}
           <Text size="xs" fw={600} title={headerTitle} style={{ flexShrink: 1, ...ellipsisStyle }}>
             {headerTitle}
           </Text>
-          <Text size="xs" c="dimmed" style={{ flex: 'none' }}>
-            {stagedCount > 0 ? `${stagedCount}/${fileCount} 已暂存` : `${fileCount} 个文件`}
-          </Text>
+          <Group gap={6} wrap="nowrap" style={{ flex: 'none' }}>
+            <Text size="xs" c="dimmed">
+              {stagedCount > 0 ? `${stagedCount}/${fileCount} 已暂存` : `${fileCount} 个文件`}
+            </Text>
+            {lineStats && <LineStats additions={lineStats.additions} deletions={lineStats.deletions} />}
+          </Group>
         </Group>
         <Group gap={4} wrap="nowrap" style={{ flex: 'none' }}>
           {selection.kind !== 'archive' && activePaths.length > 0 && (

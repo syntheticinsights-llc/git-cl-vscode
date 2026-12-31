@@ -6,6 +6,7 @@ import { FolderTypeIcon } from '../ui/FileIcon';
 import { statusTextColor } from '../ui/theme';
 import {
   ActionMenu,
+  LineStats,
   RowActionBar,
   RowActions,
   RowChevron,
@@ -39,6 +40,26 @@ function RowLabel({ label, title, dimmed = false, color }: {
   return <Text size="xs" fw={500} c={color ?? (dimmed ? 'dimmed' : undefined)} title={title ?? label} style={{ flex: 1, ...ellipsisStyle }}>{label}</Text>;
 }
 
+function lineSummary(additions: number, deletions: number): string {
+  const parts: string[] = [];
+  if (additions > 0) parts.push(`+${additions}`);
+  if (deletions > 0) parts.push(`-${deletions}`);
+  return parts.length > 0 ? ` · ${parts.join(' ')}` : '';
+}
+
+function countText(stagedCount: number, fileCount: number): string {
+  return stagedCount > 0 ? `${stagedCount}/${fileCount}` : `${fileCount}`;
+}
+
+function StagedDot() {
+  return (
+    <span
+      aria-hidden="true"
+      style={{ flex: 'none', width: 6, height: 6, borderRadius: '50%', backgroundColor: 'var(--mantine-primary-color-filled)' }}
+    />
+  );
+}
+
 export function PrefixRow({ row, expanded, hasChildren }: {
   readonly row: Extract<TreeRowModel, { kind: 'prefix' }>;
   readonly expanded: boolean;
@@ -46,13 +67,14 @@ export function PrefixRow({ row, expanded, hasChildren }: {
 }) {
   const reveal = useRowReveal(false);
   const FolderIcon = expanded ? FolderOpen : Folder;
+  const title = `${row.prefix} · ${row.changelistCount} 个清单 · ${row.fileCount} 个文件${lineSummary(row.additions, row.deletions)}`;
   return (
-    <RowShell reveal={reveal} clickable>
+    <RowShell reveal={reveal} clickable title={title}>
       <RowChevronSlot>
         <RowChevron expanded={expanded} hasChildren={hasChildren} />
       </RowChevronSlot>
       <FolderIcon size={14} color="var(--mantine-primary-color-filled)" style={{ flex: 'none' }} />
-      <Text size="xs" fw={600} title={row.prefix} style={{ flex: 1, ...ellipsisStyle }}>{row.label}</Text>
+      <Text size="xs" fw={600} title={title} style={{ flex: 1, ...ellipsisStyle }}>{row.label}</Text>
       <Text size="xs" c="dimmed" style={{ flex: 'none' }}>{row.changelistCount}</Text>
     </RowShell>
   );
@@ -78,16 +100,23 @@ export function ChangelistRow({ row, selected, onSelect, actions, reserveChevron
     { label: '撤回至 HEAD', icon: <Undo2 size={13} />, danger: true, onSelect: () => actions.onRevert(row.files, `清单「${row.name}」中的 ${row.files.length} 个文件`) },
     { label: '解散清单', icon: <Trash2 size={13} />, onSelect: () => actions.onDisbandChangelist(row.name) },
   ];
+  const hasLines = row.additions + row.deletions > 0;
+  const stagedNote = row.stagedCount > 0 ? `（${row.stagedCount} 已暂存）` : '';
+  const title = `${row.name} · ${row.fileCount} 个文件${stagedNote}${lineSummary(row.additions, row.deletions)}`;
   return (
-    <RowShell reveal={reveal} selected={selected} clickable onClick={onSelect}>
+    <RowShell reveal={reveal} selected={selected} clickable onClick={onSelect} title={title}>
       {reserveChevronSlot && <RowChevronSlot />}
       <Layers size={14} color={selected ? 'var(--mantine-primary-color-filled)' : 'var(--mantine-color-dimmed)'} style={{ flex: 'none' }} />
-      <RowLabel label={row.label} title={row.name} />
+      <RowLabel label={row.label} title={title} />
       {!reveal.revealed && (
-        <>
-          {row.stagedCount > 0 && <Text size="xs" c="dimmed" style={{ flex: 'none' }}>{row.stagedCount}/</Text>}
-          <Text size="xs" c="dimmed" style={{ flex: 'none' }}>{row.files.length}</Text>
-        </>
+        hasLines ? (
+          <>
+            {row.stagedCount > 0 && <StagedDot />}
+            <LineStats additions={row.additions} deletions={row.deletions} />
+          </>
+        ) : (
+          <Text size="xs" c="dimmed" style={{ flex: 'none' }}>{countText(row.stagedCount, row.fileCount)}</Text>
+        )
       )}
       {reveal.revealed && (
         <RowActionBar>
@@ -106,12 +135,18 @@ export function UnassignedRow({ row, selected, onSelect, reserveChevronSlot = fa
   readonly reserveChevronSlot?: boolean;
 }) {
   const reveal = useRowReveal(false);
+  const hasLines = row.additions + row.deletions > 0;
+  const title = `未分配 · ${row.fileCount} 个文件${lineSummary(row.additions, row.deletions)}`;
   return (
-    <RowShell reveal={reveal} selected={selected} clickable onClick={onSelect}>
+    <RowShell reveal={reveal} selected={selected} clickable onClick={onSelect} title={title}>
       {reserveChevronSlot && <RowChevronSlot />}
       <Inbox size={14} color={selected ? 'var(--mantine-primary-color-filled)' : 'var(--mantine-color-dimmed)'} style={{ flex: 'none' }} />
-      <RowLabel label="未分配" />
-      <Text size="xs" c="dimmed" style={{ flex: 'none' }}>{row.files.length}</Text>
+      <RowLabel label="未分配" title={title} />
+      {hasLines ? (
+        <LineStats additions={row.additions} deletions={row.deletions} />
+      ) : (
+        <Text size="xs" c="dimmed" style={{ flex: 'none' }}>{row.fileCount}</Text>
+      )}
     </RowShell>
   );
 }

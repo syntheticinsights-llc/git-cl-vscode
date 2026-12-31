@@ -14,9 +14,15 @@ export type WorkbenchSelection =
   | { readonly kind: 'archive'; readonly name: string };
 
 export type TreeRowModel =
-  | { readonly kind: 'prefix'; readonly prefix: string; readonly label: string; readonly changelistCount: number }
-  | { readonly kind: 'changelist'; readonly name: string; readonly label: string; readonly files: string[]; readonly stagedCount: number }
-  | { readonly kind: 'unassigned'; readonly files: string[] }
+  | {
+      readonly kind: 'prefix'; readonly prefix: string; readonly label: string; readonly changelistCount: number;
+      readonly fileCount: number; readonly additions: number; readonly deletions: number;
+    }
+  | {
+      readonly kind: 'changelist'; readonly name: string; readonly label: string; readonly files: string[]; readonly stagedCount: number;
+      readonly fileCount: number; readonly additions: number; readonly deletions: number;
+    }
+  | { readonly kind: 'unassigned'; readonly files: string[]; readonly fileCount: number; readonly additions: number; readonly deletions: number }
   | { readonly kind: 'archivedSection'; readonly count: number }
   | { readonly kind: 'importOnly'; readonly changelistName: string | null; readonly paths: string[] }
   | { readonly kind: 'folder'; readonly changelistName: string | null; readonly path: string; readonly label: string; readonly paths: string[]; readonly status?: string }
@@ -89,6 +95,34 @@ function visibleFilesOf(
   }
   const hidden = new Set(renameFrom.values());
   return { visible: paths.filter((path) => !hidden.has(path)), renameFrom };
+}
+
+export interface LineStats {
+  readonly fileCount: number;
+  readonly additions: number;
+  readonly deletions: number;
+}
+
+/** Aggregates line stats over visible files, folding renamed-away paths so a rename counts once. */
+export function lineStatsOf(paths: readonly string[], files: Record<string, SnapshotFileInfo>): LineStats {
+  const { visible } = visibleFilesOf(paths, files);
+  let additions = 0;
+  let deletions = 0;
+  for (const path of visible) {
+    additions += files[path]?.additions ?? 0;
+    deletions += files[path]?.deletions ?? 0;
+  }
+  return { fileCount: visible.length, additions, deletions };
+}
+
+export function archiveLineStatsOf(entries: readonly ArchiveFileEntry[]): { readonly additions: number; readonly deletions: number } {
+  let additions = 0;
+  let deletions = 0;
+  for (const entry of entries) {
+    additions += entry.lineStats?.additions ?? 0;
+    deletions += entry.lineStats?.deletions ?? 0;
+  }
+  return { additions, deletions };
 }
 
 interface FolderTree { readonly path: string; readonly label: string; folders: FolderTree[]; files: string[]; }
@@ -227,6 +261,24 @@ function countChangelists(nodes: readonly TreeNodeData[]): number {
   return total;
 }
 
+function sumDescendantStats(nodes: readonly TreeNodeData[]): LineStats {
+  let fileCount = 0;
+  let additions = 0;
+  let deletions = 0;
+  const visit = (node: TreeNodeData): void => {
+    const row = rowOf(node);
+    if (row.kind === 'changelist' || row.kind === 'prefix') {
+      fileCount += row.fileCount;
+      additions += row.additions;
+      deletions += row.deletions;
+      return;
+    }
+    node.children?.forEach(visit);
+  };
+  nodes.forEach(visit);
+  return { fileCount, additions, deletions };
+}
+
 function indexPrefixNodes(
   nodes: readonly PrefixGroupingNode[],
   path: string,
@@ -244,6 +296,7 @@ function indexPrefixNodes(
           label: parentPrefix === null ? changelist.name : stripGroupPrefix(parentPrefix, changelist.name),
           files: changelist.files,
           stagedCount: changelist.stagedCount,
+          ...lineStatsOf(changelist.files, snapshot.files),
         }));
       }
       continue;
@@ -256,6 +309,7 @@ function indexPrefixNodes(
         prefix: node.prefix,
         label: parentPrefix === null ? node.prefix : stripGroupPrefix(parentPrefix, node.prefix),
         changelistCount: countChangelists(children),
+        ...sumDescendantStats(children),
       }, children));
     }
   }
@@ -265,7 +319,11 @@ function indexPrefixNodes(
 /** Builds Column 2 (Changelists): prefix groups, active changelists, Unassigned, and collapsible Archived section. */
 export function buildChangelistIndexTree(snapshot: ChangelistSnapshot): TreeNodeData[] {
   const nodes = indexPrefixNodes(snapshot.prefixTree, '', snapshot);
-  nodes.push(nodeOf('unassigned', { kind: 'unassigned', files: snapshot.unassigned }));
+  nodes.push(nodeOf('unassigned', {
+    kind: 'unassigned',
+    files: snapshot.unassigned,
+    ...lineStatsOf(snapshot.unassigned, snapshot.files),
+  }));
   if (snapshot.archives.length > 0) {
     nodes.push(nodeOf(
       'archivedSection',
