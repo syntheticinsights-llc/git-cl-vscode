@@ -285,6 +285,10 @@ export function fetchArchiveFiles(repo: string, name: string): Promise<ArchiveFi
   return getJson(`/api/archive/files?${new URLSearchParams({ repo, name })}`);
 }
 
+export function fetchReviewPrompt(repo: string, name: string): Promise<{ prompt: string }> {
+  return getJson(`/api/changelist/review-prompt?${new URLSearchParams({ repo, name })}`);
+}
+
 export function addToChangelist(repo: string, name: string, files: string[]): Promise<OkResult> {
   return postJson('/api/changelist/add', { repo, name, files });
 }

@@ -12,6 +12,8 @@ import {
   buildArchiveFileTree,
   buildScopeFileTree,
   defaultExpandedState,
+  hasStagedChanges,
+  hasUnstagedChanges,
   lineStatsOf,
   type ArchiveLoadState,
   type ChangelistViewMode,
@@ -117,6 +119,16 @@ export function FilesPane({
     ? (selectedArchive?.fileCount ?? 0)
     : activeLineStats.fileCount;
   const stagedCount = selection.kind === 'changelist' ? (selectedChangelist?.stagedCount ?? 0) : 0;
+  const canStageAll = selection.kind === 'changelist'
+    ? (selectedChangelist?.unstagedCount ?? 0) > 0
+    : selection.kind === 'unassigned'
+      ? activePaths.some((path) => hasUnstagedChanges(snapshot.files[path]?.code))
+      : false;
+  const canUnstageAll = selection.kind === 'changelist'
+    ? (selectedChangelist?.stagedCount ?? 0) > 0
+    : selection.kind === 'unassigned'
+      ? activePaths.some((path) => hasStagedChanges(snapshot.files[path]?.code))
+      : false;
 
   return (
     <Box
@@ -153,10 +165,10 @@ export function FilesPane({
         <Group gap={4} wrap="nowrap" style={{ flex: 'none' }}>
           {selection.kind !== 'archive' && activePaths.length > 0 && (
             <>
-              <IconAction label="暂存全部" disabled={actions.isBusy} onClick={() => actions.onStage(activePaths)}>
+              <IconAction label="暂存全部" disabled={actions.isBusy || !canStageAll} onClick={() => actions.onStage(activePaths)}>
                 <Plus size={14} />
               </IconAction>
-              <IconAction label="取消暂存" disabled={actions.isBusy} onClick={() => actions.onUnstage(activePaths)}>
+              <IconAction label="取消暂存" disabled={actions.isBusy || !canUnstageAll} onClick={() => actions.onUnstage(activePaths)}>
                 <Minus size={14} />
               </IconAction>
               {selection.kind === 'changelist' && selectedChangelist && (

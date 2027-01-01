@@ -37,6 +37,7 @@ import { FilesPane } from './workbench/FilesPane';
 import { EditorOpenContext, RowRevealContext } from './workbench/RowPrimitives';
 import { StagingPane } from './workbench/StagingPane';
 import { TopBar } from './workbench/TopBar';
+import { copyTextSafe } from './ui/clipboard';
 import type { ChangeSection, WorkbenchActions, WorkbenchSelection } from './workbench/treeData';
 
 const PANE_WIDTHS_STORAGE_KEY = 'git-cl.paneWidths';
@@ -303,6 +304,34 @@ export function App() {
     }
   };
 
+  const copyWithNotice = async (text: string, successMessage: string) => {
+    const ok = await copyTextSafe(text);
+    if (ok) {
+      notifications.show({ message: successMessage, withCloseButton: true });
+    } else {
+      notifications.show({ color: 'red', title: '复制失败', message: '无法写入剪贴板', withCloseButton: true });
+    }
+  };
+
+  const copyChangelistName = (name: string) => {
+    void copyWithNotice(name, `已复制清单名称：${name}`);
+  };
+
+  const copyArchiveName = (name: string) => {
+    void copyWithNotice(name, `已复制归档分支名：${name}`);
+  };
+
+  const copyReviewPrompt = (name: string) => {
+    if (writableRepoRoot === null) return;
+    const targetRepo = writableRepoRoot;
+    void api.fetchReviewPrompt(targetRepo, name).then(
+      ({ prompt }) => copyWithNotice(prompt, `已复制评审提示词：${name}`),
+      (caught) => {
+        notifications.show({ color: 'red', title: '复制失败', message: describeFailure(caught), withCloseButton: true });
+      },
+    );
+  };
+
   const rowActions: WorkbenchActions = {
     isBusy: effectiveBusy,
     onStage: stage,
@@ -311,6 +340,9 @@ export function App() {
     onRemove: removeFiles,
     onRevert: (paths, label) => setModal({ kind: 'confirm-revert', files: paths, label }),
     onArchive: (changelist) => setModal({ kind: 'create-archive', changelist }),
+    onCopyChangelistName: copyChangelistName,
+    onCopyReviewPrompt: copyReviewPrompt,
+    onCopyArchiveName: copyArchiveName,
     onPruneChangelist: (name) => prune(name),
     onDisbandChangelist: (name) => setModal({
       kind: 'confirm-disband',

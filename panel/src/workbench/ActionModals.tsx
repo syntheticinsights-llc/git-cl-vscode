@@ -25,6 +25,7 @@ import type {
   WebConfig,
 } from '../api/client';
 import { FramelessButton } from 'vscode-panel-kit/ui';
+import { copyTextSafe } from '../ui/clipboard';
 
 /** Outcome of a modal submit that the parent performs; the modal keeps itself open on failure. */
 export interface ActionOutcome {
@@ -499,27 +500,6 @@ function buildAutoLaunchCommand(bundleId: string, protocol: string, origin: stri
     '  </array>',
     "</dict>'",
   ].join('\n');
-}
-
-async function copyTextSafe(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // Plain HTTP LAN origins block navigator.clipboard; fall back to execCommand.
-  }
-  const textarea = document.createElement('textarea');
-  textarea.value = text;
-  textarea.setAttribute('readonly', '');
-  textarea.style.position = 'fixed';
-  textarea.style.opacity = '0';
-  document.body.appendChild(textarea);
-  textarea.select();
-  const ok = document.execCommand('copy');
-  document.body.removeChild(textarea);
-  return ok;
 }
 
 export function SettingsModal({

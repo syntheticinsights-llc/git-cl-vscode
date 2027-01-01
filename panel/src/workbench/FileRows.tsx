@@ -27,22 +27,10 @@ import {
   useRowReveal,
   type RowAction,
 } from './RowPrimitives';
-import { basename, dirname, entryActionPaths, type TreeRowModel, type WorkbenchActions } from './treeData';
-
-const conflictedCodes = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU']);
-
-function hasStagedChanges(code: string | undefined): boolean {
-  if (!code || code.length < 2 || conflictedCodes.has(code)) return false;
-  const index = code[0];
-  return index !== ' ' && index !== '?' && index !== '!';
-}
-
-function hasUnstagedChanges(code: string | undefined): boolean {
-  if (!code || code.length < 2 || conflictedCodes.has(code)) return false;
-  const [index, worktree] = code;
-  if (index === '?' || worktree === '?') return true;
-  return worktree !== ' ' && worktree !== '!';
-}
+import {
+  basename, dirname, entryActionPaths, hasStagedChanges, hasUnstagedChanges,
+  type TreeRowModel, type WorkbenchActions,
+} from './treeData';
 
 function statusLetters(code: string | undefined): string {
   if (!code) return '';

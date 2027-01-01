@@ -45,11 +45,29 @@ export interface WorkbenchActions {
   readonly onRemove: (paths: string[], changelist: string) => void;
   readonly onRevert: (paths: string[], label: string) => void;
   readonly onArchive: (changelist: string) => void;
+  readonly onCopyChangelistName: (name: string) => void;
+  readonly onCopyReviewPrompt: (name: string) => void;
+  readonly onCopyArchiveName: (name: string) => void;
   readonly onPruneChangelist: (name: string) => void;
   readonly onDisbandChangelist: (name: string) => void;
   readonly onPushArchive: (name: string) => void;
   readonly onRestoreArchive: (name: string) => void;
   readonly onDeleteArchive: (archive: ArchiveSummary) => void;
+}
+
+const conflictedCodes = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU']);
+
+export function hasStagedChanges(code: string | undefined): boolean {
+  if (!code || code.length < 2 || conflictedCodes.has(code)) return false;
+  const index = code[0];
+  return index !== ' ' && index !== '?' && index !== '!';
+}
+
+export function hasUnstagedChanges(code: string | undefined): boolean {
+  if (!code || code.length < 2 || conflictedCodes.has(code)) return false;
+  const [index, worktree] = code;
+  if (index === '?' || worktree === '?') return true;
+  return worktree !== ' ' && worktree !== '!';
 }
 
 export type ArchiveLoadState =

@@ -1,5 +1,8 @@
 import { Box, Text } from '@mantine/core';
-import { Archive, CloudUpload, Eraser, Folder, FolderInput, FolderOpen, Import, Inbox, Layers, Minus, Plus, RotateCcw, Trash2, Undo2, X } from 'lucide-react';
+import {
+  Archive, CloudUpload, Copy, Eraser, Folder, FolderInput, FolderOpen, Import, Inbox, Layers,
+  MessageSquareCode, Minus, Plus, RotateCcw, Trash2, Undo2, X,
+} from 'lucide-react';
 import { useState } from 'react';
 import type { ArchiveSummary } from '../api/client';
 import { FolderTypeIcon } from '../ui/FileIcon';
@@ -91,14 +94,20 @@ export function ChangelistRow({ row, selected, onSelect, actions, reserveChevron
   const reveal = useRowReveal(menuOpen);
   const empty = row.files.length === 0;
   const rowActions: RowAction[] = [
-    { label: '暂存整组', icon: <Plus size={14} />, onSelect: () => actions.onStage(row.files), disabled: empty },
-    { label: '取消暂存', icon: <Minus size={14} />, onSelect: () => actions.onUnstage(row.files), disabled: empty },
-    { label: '归档', icon: <Archive size={14} />, onSelect: () => actions.onArchive(row.name), disabled: empty },
+    { label: '复制清单名称', icon: <Copy size={14} />, onSelect: () => actions.onCopyChangelistName(row.name) },
+    { label: '复制评审提示词', icon: <MessageSquareCode size={14} />, onSelect: () => actions.onCopyReviewPrompt(row.name) },
   ];
   const menuActions = [
+    { label: '归档清单', icon: <Archive size={13} />, onSelect: () => actions.onArchive(row.name), disabled: empty },
     { label: '清理无变更', icon: <Eraser size={13} />, onSelect: () => actions.onPruneChangelist(row.name) },
-    { label: '撤回至 HEAD', icon: <Undo2 size={13} />, danger: true, onSelect: () => actions.onRevert(row.files, `清单「${row.name}」中的 ${row.files.length} 个文件`) },
     { label: '解散清单', icon: <Trash2 size={13} />, onSelect: () => actions.onDisbandChangelist(row.name) },
+    {
+      label: '撤回至 HEAD',
+      icon: <Undo2 size={13} />,
+      danger: true,
+      disabled: empty,
+      onSelect: () => actions.onRevert(row.files, `清单「${row.name}」中的 ${row.files.length} 个文件`),
+    },
   ];
   const hasLines = row.additions + row.deletions > 0;
   const stagedNote = row.stagedCount > 0 ? `（${row.stagedCount} 已暂存）` : '';
@@ -219,13 +228,19 @@ export function ArchiveRow({ row, selected, onSelect, actions, reserveChevronSlo
   readonly actions: WorkbenchActions;
   readonly reserveChevronSlot?: boolean;
 }) {
-  const reveal = useRowReveal(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const reveal = useRowReveal(menuOpen);
   const { archive } = row;
-  const rowActions: RowAction[] = [];
-  if (archive.syncState !== 'remote') rowActions.push({ label: '推送', icon: <CloudUpload size={14} />, onSelect: () => actions.onPushArchive(archive.name) });
-  rowActions.push(
-    { label: '恢复', icon: <RotateCcw size={14} />, onSelect: () => actions.onRestoreArchive(archive.name) },
-    { label: '删除', icon: <Trash2 size={14} />, onSelect: () => actions.onDeleteArchive(archive) },
+  const rowActions: RowAction[] = [
+    { label: '复制分支名', icon: <Copy size={14} />, onSelect: () => actions.onCopyArchiveName(archive.name) },
+  ];
+  const menuActions: (RowAction & { readonly danger?: boolean })[] = [];
+  if (archive.syncState !== 'remote') {
+    menuActions.push({ label: '推送归档', icon: <CloudUpload size={13} />, onSelect: () => actions.onPushArchive(archive.name) });
+  }
+  menuActions.push(
+    { label: '恢复归档', icon: <RotateCcw size={13} />, onSelect: () => actions.onRestoreArchive(archive.name) },
+    { label: '删除归档', icon: <Trash2 size={13} />, danger: true, onSelect: () => actions.onDeleteArchive(archive) },
   );
   return (
     <RowShell reveal={reveal} selected={selected} clickable onClick={onSelect}>
@@ -237,7 +252,12 @@ export function ArchiveRow({ row, selected, onSelect, actions, reserveChevronSlo
           {archive.fileCount}
         </Text>
       )}
-      {reveal.revealed && <RowActions actions={rowActions} busy={actions.isBusy} />}
+      {reveal.revealed && (
+        <RowActionBar>
+          <RowActions actions={rowActions} busy={actions.isBusy} />
+          <ActionMenu open={menuOpen} onOpenChange={setMenuOpen} actions={menuActions} disabled={actions.isBusy} />
+        </RowActionBar>
+      )}
     </RowShell>
   );
 }

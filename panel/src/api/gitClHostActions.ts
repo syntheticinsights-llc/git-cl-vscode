@@ -26,3 +26,7 @@ export function openArchiveDiffInHost(repo: string, archive: string, path: strin
 export function openSourceFileInHost(repo: string, path: string): void {
   sendHostCustom('open-source-file', { repo, path, line: 1 });
 }
+
+export function copyTextInHost(text: string): void {
+  sendHostCustom('copy-text', { text });
+}
