@@ -8,6 +8,7 @@ export interface WebviewHostActions {
 	openChangeDiff(repo: string, entry: ChangeEntry, area: ChangeArea): Promise<void>;
 	openArchiveDiff(repo: string, archive: string, archivePath: string): Promise<void>;
 	openSourceFile(repo: string, filePath: string, line: number): Promise<void>;
+	copyText(text: string): Promise<void>;
 	reportError?(message: string): void;
 }
 
@@ -110,6 +111,13 @@ export async function handleHostAction(
 				}
 				const repo = await deps.resolveRepo(payload.repo);
 				await deps.openSourceFile(repo, payload.path, line);
+				return;
+			}
+			case 'copy-text': {
+				if (typeof payload.text !== 'string' || payload.text.length === 0) {
+					return;
+				}
+				await deps.copyText(payload.text);
 				return;
 			}
 			default:

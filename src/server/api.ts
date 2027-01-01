@@ -14,6 +14,11 @@ import {
 import { ArchivePathError, ArchiveStagedChangesError, ArchiveWorkspace } from '../core/changelists/archivePaths';
 import { ArchiveGitVersionError, ArchiveRestoreConflictError, findRestoreRisks, restoreArchive } from '../core/changelists/archiveRestore';
 import { findArchiveEntry, suggestArchiveName } from '../core/changelists/archiveStore';
+import {
+	readReviewTemplateFile,
+	renderReviewPrompt,
+	workspaceReviewTemplateFile,
+} from '../core/changelists/reviewPrompt';
 import { messageOf } from '../core/errors';
 import {
 	detectSpecialGitState,
@@ -79,6 +84,7 @@ export interface ApiHost {
 	updateSettings(patch: SettingsPatch): WebConfig | Promise<WebConfig>;
 	openFile(request: { filePath: string; line: number }): Promise<EditorOpenResult> | EditorOpenResult;
 	generateCommitMessage?: (repo: string, command: string) => Promise<string>;
+	readReviewTemplate?: (repo: string) => string;
 }
 
 const KNOWN_PATHS = new Set([
@@ -88,6 +94,7 @@ const KNOWN_PATHS = new Set([
 	'/api/snapshot',
 	'/api/open',
 	'/api/archive/files',
+	'/api/changelist/review-prompt',
 	'/api/changelist/add',
 	'/api/changelist/remove',
 	'/api/changelist/delete',
@@ -321,6 +328,25 @@ async function routeRequest(request: ApiRequest, host: ApiHost): Promise<ApiResp
 				throw new ApiError(404, `Archive not found: ${name}`);
 			}
 			return ok(entry.files);
+		}
+		case 'GET /api/changelist/review-prompt': {
+			const repo = await host.resolveRepo(request.query.get('repo'));
+			const nameParam = request.query.get('name');
+			if (!nameParam || !nameParam.trim()) {
+				throw new ApiError(400, 'name is required.');
+			}
+			const name = validChangelistName(nameParam);
+			const store = await openStore(repo);
+			store.load();
+			const changelists = store.getAll();
+			if (!Object.prototype.hasOwnProperty.call(changelists, name)) {
+				throw new ApiError(404, `Changelist not found: ${name}`);
+			}
+			const template = host.readReviewTemplate
+				? host.readReviewTemplate(repo)
+				: readReviewTemplateFile(repo, workspaceReviewTemplateFile(repo));
+			const prompt = renderReviewPrompt(template, { changelist: name, files: changelists[name] });
+			return ok({ prompt });
 		}
 		case 'POST /api/changelist/add': {
 			const body = requireBody(request);

@@ -2,6 +2,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { createPanelHost, type PanelFetchRequest, type PanelFetchResult, type PanelHostController } from 'vscode-panel-kit/host';
 import { findArchiveEntry } from '../../core/changelists/archiveStore';
+import { DEFAULT_REVIEW_TEMPLATE_FILE, readReviewTemplateFile } from '../../core/changelists/reviewPrompt';
 import { ApiError, ApiHost, ApiRequest, ApiResponse, dispatchApi, type SettingsPatch } from '../../server/api';
 import { ConfigStore, type WebConfig } from '../../server/config';
 import { summarizeRepos } from '../../server/repos';
@@ -202,6 +203,12 @@ export class WorkbenchPanelHost implements vscode.WebviewViewProvider, vscode.Di
 				await openFileUri(vscode.Uri.file(filePath), line);
 				return { opened: true };
 			},
+			readReviewTemplate: repo => {
+				const configured = vscode.workspace
+					.getConfiguration('git-cl', vscode.Uri.file(repo))
+					.get<string>('review.templateFile', DEFAULT_REVIEW_TEMPLATE_FILE);
+				return readReviewTemplateFile(repo, configured || DEFAULT_REVIEW_TEMPLATE_FILE);
+			},
 		};
 	}
 
@@ -247,6 +254,9 @@ export class WorkbenchPanelHost implements vscode.WebviewViewProvider, vscode.Di
 			},
 			openSourceFile: async (repo, filePath, line) => {
 				await openFileUri(vscode.Uri.file(path.join(repo, filePath)), line);
+			},
+			copyText: async text => {
+				await vscode.env.clipboard.writeText(text);
 			},
 			reportError: message => this.outputChannel?.appendLine(message),
 		};
