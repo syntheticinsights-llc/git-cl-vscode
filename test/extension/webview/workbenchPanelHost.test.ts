@@ -5,6 +5,8 @@ const mocks = vi.hoisted(() => ({
 	joinPath: vi.fn(),
 	createPanelHost: vi.fn(),
 	dispatchApi: vi.fn(),
+	clipboardWriteText: vi.fn(async () => undefined),
+	getConfiguration: vi.fn(() => ({ get: vi.fn((_key: string, fallback: string) => fallback) })),
 	configRead: vi.fn(() => ({
 		editorUrlTemplate: '',
 		scanRoots: [],
@@ -25,8 +27,10 @@ vi.mock('../../../src/server/config', async importOriginal => {
 });
 
 vi.mock('vscode', () => ({
-	Uri: { joinPath: mocks.joinPath, file: vi.fn() },
+	Uri: { joinPath: mocks.joinPath, file: vi.fn((fsPath: string) => ({ fsPath })) },
 	commands: { registerCommand: mocks.registerCommand, executeCommand: vi.fn() },
+	env: { clipboard: { writeText: mocks.clipboardWriteText } },
+	workspace: { getConfiguration: mocks.getConfiguration },
 	Range: class {},
 }));
 
@@ -246,6 +250,12 @@ describe('WorkbenchPanelHost', () => {
 		await callbacks[1]![1]();
 		expect(controller.openInEditor).toHaveBeenCalledTimes(2);
 		expect(controller.openDetachedWindow).toHaveBeenCalledTimes(2);
+	});
+
+	it('routes copy-text custom messages to vscode.env.clipboard', async () => {
+		createHost();
+		await hostOptions().onCustomMessage('copy-text', { text: 'feature-task-1' });
+		expect(mocks.clipboardWriteText).toHaveBeenCalledWith('feature-task-1');
 	});
 
 	it('disposes the panel host and pending refresh timer', () => {

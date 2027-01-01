@@ -13,6 +13,7 @@ function createDeps(overrides: Partial<WebviewHostActions> = {}): {
 	openChangeDiff: ReturnType<typeof vi.fn>;
 	openArchiveDiff: ReturnType<typeof vi.fn>;
 	openSourceFile: ReturnType<typeof vi.fn>;
+	copyText: ReturnType<typeof vi.fn>;
 	reportError: ReturnType<typeof vi.fn>;
 } {
 	const selectRepository = vi.fn();
@@ -21,6 +22,7 @@ function createDeps(overrides: Partial<WebviewHostActions> = {}): {
 	const openChangeDiff = vi.fn(async () => undefined);
 	const openArchiveDiff = vi.fn(async () => undefined);
 	const openSourceFile = vi.fn(async () => undefined);
+	const copyText = vi.fn(async () => undefined);
 	const reportError = vi.fn();
 	const deps: WebviewHostActions = {
 		selectRepository,
@@ -29,6 +31,7 @@ function createDeps(overrides: Partial<WebviewHostActions> = {}): {
 		openChangeDiff,
 		openArchiveDiff,
 		openSourceFile,
+		copyText,
 		reportError,
 		...overrides,
 	};
@@ -40,6 +43,7 @@ function createDeps(overrides: Partial<WebviewHostActions> = {}): {
 		openChangeDiff: deps.openChangeDiff as ReturnType<typeof vi.fn>,
 		openArchiveDiff: deps.openArchiveDiff as ReturnType<typeof vi.fn>,
 		openSourceFile: deps.openSourceFile as ReturnType<typeof vi.fn>,
+		copyText: deps.copyText as ReturnType<typeof vi.fn>,
 		reportError: deps.reportError as ReturnType<typeof vi.fn>,
 	};
 }
@@ -100,6 +104,15 @@ describe('handleHostAction custom message routing', () => {
 		expect(openSourceFile).toHaveBeenNthCalledWith(1, '/repo', 'src/a.ts', 1);
 		expect(openSourceFile).toHaveBeenNthCalledWith(2, '/repo', 'src/a.ts', 12);
 		expect(openSourceFile).toHaveBeenCalledTimes(2);
+	});
+
+	it('forwards non-empty copy-text actions to the host clipboard', async () => {
+		const { deps, copyText } = createDeps();
+		await handleHostAction('copy-text', { text: 'my-changelist' }, deps);
+		await handleHostAction('copy-text', { text: '' }, deps);
+		await handleHostAction('copy-text', { text: 123 }, deps);
+		expect(copyText).toHaveBeenCalledTimes(1);
+		expect(copyText).toHaveBeenCalledWith('my-changelist');
 	});
 
 	it('reports resolution failures instead of throwing', async () => {

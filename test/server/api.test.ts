@@ -271,6 +271,45 @@ describe('dispatchApi validation and error mapping', () => {
 		expect(openFile).not.toHaveBeenCalled();
 	});
 
+	it('renders a changelist review prompt from workspace or host template and returns 404 when missing', async () => {
+		const repo = createTestRepo('git-cl-review-prompt-');
+		try {
+			repo.write('a.txt', 'base\n');
+			commitAll(repo, 'initial');
+			repo.write('a.txt', 'changed\n');
+			repo.write('.vscode/custom-review.md', 'Check {{changelist}}:\n{{files}}');
+			repo.write('.vscode/settings.json', JSON.stringify({ 'git-cl.review.templateFile': '.vscode/custom-review.md' }));
+			const { host } = createHost({ resolveRepo: async () => repo.root });
+			await dispatchApi(
+				request('POST', '/api/changelist/add', { body: { repo: repo.root, name: 'demo-task', files: ['a.txt'] } }),
+				host
+			);
+
+			const rendered = await dispatchApi(
+				request('GET', '/api/changelist/review-prompt', { query: { repo: repo.root, name: 'demo-task' } }),
+				host
+			);
+			expect(rendered).toEqual({ status: 200, body: { prompt: 'Check demo-task:\n  - a.txt' } });
+
+			const withHostTemplate = await dispatchApi(
+				request('GET', '/api/changelist/review-prompt', { query: { repo: repo.root, name: 'demo-task' } }),
+				createHost({
+					resolveRepo: async () => repo.root,
+					readReviewTemplate: () => 'Host {{changelist}} -> {{files}}',
+				}).host
+			);
+			expect(withHostTemplate).toEqual({ status: 200, body: { prompt: 'Host demo-task ->   - a.txt' } });
+
+			const missing = await dispatchApi(
+				request('GET', '/api/changelist/review-prompt', { query: { repo: repo.root, name: 'no-such-cl' } }),
+				host
+			);
+			expect(missing.status).toBe(404);
+		} finally {
+			repo.cleanup();
+		}
+	});
+
 	it('maps unexpected host failures to a 500 API error', async () => {
 		const { host, readRepo } = createHost({
 			setFavorite: () => {
